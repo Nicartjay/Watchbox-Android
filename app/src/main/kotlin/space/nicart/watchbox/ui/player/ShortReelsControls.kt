@@ -91,7 +91,11 @@ internal fun ShortReelsControls(
 ) {
     val accent = MaterialTheme.wb.colors.accent
     val hasStream = state.selectedStream != null && !state.isResolving
-    val hasServers = state.streams.serverOptions().size > 1 || state.isLoadingMoreStreams
+    val servers = state.streams.serverOptions()
+    val pendingVerificationCount = state.verificationServers.count { v ->
+        servers.none { it == v.server || it.startsWith("${v.server}/") }
+    }
+    val hasServers = (servers.size + pendingVerificationCount) > 1 || state.isLoadingMoreStreams
     val hasAudioChoices = audioTrackCount > 1 ||
         state.streams.dubOptions(state.selectedStream?.facets?.server).size > 1
     val hasEpisodes = state.episodes.isNotEmpty()

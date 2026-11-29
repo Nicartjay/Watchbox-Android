@@ -1,6 +1,7 @@
 package space.nicart.watchbox.ui.player
 
 import space.nicart.watchbox.ui.webview.SourceErrorState
+import space.nicart.watchbox.ui.webview.rememberSourceWebView
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
@@ -327,6 +328,12 @@ fun PlayerScreen(
     var bufferedMs by remember { mutableLongStateOf(0L) }
     var controlsVisible by remember { mutableStateOf(true) }
     var openPanel by remember { mutableStateOf(PlayerPanel.NONE) }
+    var pendingVerificationServer by remember { mutableStateOf<String?>(null) }
+    val openServerWebView = rememberSourceWebView {
+        val server = pendingVerificationServer ?: return@rememberSourceWebView
+        pendingVerificationServer = null
+        viewModel.retryVerifiedServer(server)
+    }
 
     /**
      * Bumped on every remote press, to re-arm the auto-hide timer.
@@ -1854,6 +1861,10 @@ fun PlayerScreen(
             onSelectStream = { stream: StreamOption ->
                 viewModel.selectStream(stream)
                 openPanel = PlayerPanel.NONE
+            },
+            onVerifyServer = { verification ->
+                pendingVerificationServer = verification.server
+                openServerWebView(verification.request)
             },
             onSelectSubtitle = { index ->
                 viewModel.selectSubtitle(index)

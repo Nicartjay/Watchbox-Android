@@ -4,12 +4,14 @@ import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+import eu.kanade.tachiyomi.network.interceptor.cloudflareRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -49,35 +51,60 @@ import kotlinx.coroutines.sync.withPermit
  * actually went wrong.
  */
 internal fun AnimeHttpSource.hosterStreams(episode: SEpisode): Flow<List<StreamOption>> =
+    hosterStreamBatches(episode).map { it.streams }
+
+/**
+ * Progressive stream batches for a lib 16 source, retaining hosters that failed with a
+ * Cloudflare challenge so the server picker can offer manual WebView verification for them.
+ */
+internal fun AnimeHttpSource.hosterStreamBatches(episode: SEpisode): Flow<StreamBatch> =
     channelFlow {
-        val source = this@hosterStreams
+        val source = this@hosterStreamBatches
         val hosters = getHosterList(episode).let { listed ->
             // A source's own sorting is preference code and can throw like any other; the
             // order it was listed in is still usable.
             runCatching { with(source) { listed.sortHosters() } }.getOrDefault(listed)
         }
         val loaded = arrayOfNulls<List<HosterStream>>(hosters.size)
+        val verifications = arrayOfNulls<ServerVerification>(hosters.size)
         val lock = Mutex()
         val resolveGate = Semaphore(MAX_PARALLEL_RESOLVES)
         var started = false
         var firstFailure: Throwable? = null
 
         suspend fun load(index: Int) {
+            val hoster = hosters[index]
             val streams = try {
-                source.loadHoster(hosters[index], resolveGate)
+                source.loadHoster(hoster, resolveGate)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
                 // Throwable, not Exception: an extension linked against a member this app
                 // lacks fails with a LinkageError, and that must not take the others down.
-                lock.withLock { if (firstFailure == null) firstFailure = t }
+                val verificationRequest = t.cloudflareRequest()
+                val serverName = hoster.hosterName.takeUnless {
+                    it.isBlank() || it == Hoster.NO_HOSTER_LIST
+                }
+                lock.withLock {
+                    if (firstFailure == null) firstFailure = t
+                    if (verificationRequest != null && serverName != null) {
+                        verifications[index] = ServerVerification(serverName, verificationRequest)
+                    }
+                }
                 emptyList()
             }
 
             lock.withLock {
                 loaded[index] = streams
                 if (!started) started = readyToStart(hosters, loaded)
-                if (started) send(loaded.cumulative())
+                if (started) {
+                    send(
+                        StreamBatch(
+                            streams = loaded.cumulative(),
+                            verificationServers = verifications.filterNotNull(),
+                        ),
+                    )
+                }
             }
         }
 
@@ -87,6 +114,17 @@ internal fun AnimeHttpSource.hosterStreams(episode: SEpisode): Flow<List<StreamO
 
         if (!started) firstFailure?.let { throw it }
     }
+
+/** Resolves a single hoster by name, letting Cloudflare verification errors propagate. */
+internal suspend fun AnimeHttpSource.loadHosterByName(
+    episode: SEpisode,
+    serverName: String,
+): List<StreamOption> {
+    val hosters = getHosterList(episode)
+    val hoster = hosters.firstOrNull { it.hosterName.equals(serverName, ignoreCase = true) }
+        ?: return emptyList()
+    return loadHoster(hoster, Semaphore(MAX_PARALLEL_RESOLVES)).map { it.option }
+}
 
 /** A stream, with the one fact about its video that ordering still needs. */
 private class HosterStream(val option: StreamOption, val preferred: Boolean)

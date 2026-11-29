@@ -954,16 +954,26 @@ class AnimeRepository(
     fun streamsFlow(
         sourceId: Long,
         episodeUrl: String,
-    ): Flow<Result<List<StreamOption>>> = flow {
+    ): Flow<Result<List<StreamOption>>> =
+        streamBatchesFlow(sourceId, episodeUrl).map { result -> result.map { it.streams } }
+
+    /**
+     * Resolves streams progressively, also carrying any hosters that failed with a Cloudflare
+     * challenge so the player can show them in the server picker for manual verification.
+     */
+    fun streamBatchesFlow(
+        sourceId: Long,
+        episodeUrl: String,
+    ): Flow<Result<StreamBatch>> = flow {
         val source = catalogueOrThrow(sourceId)
         val stub = SEpisode.create().apply { url = episodeUrl }
 
-        val batches: Flow<List<StreamOption>> = when {
-            source is AnimeHttpSource && servesHosters(source) -> source.hosterStreams(stub)
+        val batches: Flow<StreamBatch> = when {
+            source is AnimeHttpSource && servesHosters(source) -> source.hosterStreamBatches(stub)
             source is ProgressiveVideoSource -> source.getVideoListFlow(stub)
-                .map { videos -> videos.map { it.toStreamOption() } }
+                .map { videos -> StreamBatch(streams = videos.map { it.toStreamOption() }) }
             else -> {
-                emit(streams(sourceId, episodeUrl))
+                emit(streams(sourceId, episodeUrl).map { StreamBatch(streams = it) })
                 return@flow
             }
         }
@@ -974,14 +984,18 @@ class AnimeRepository(
         // way through the flow must not discard the batches that already arrived.
         val outcome = runCatching {
             batches.collect { batch ->
-                val options = batch.filter { it.url.isNotBlank() }
+                val options = batch.streams.filter { it.url.isNotBlank() }
 
                 // Empty emissions are dropped rather than forwarded. A source may report
                 // nothing on its first pass and find streams later, and passing that on would
                 // show "no streams" and then contradict itself.
                 if (options.isNotEmpty()) {
                     emitted = true
-                    emit(Result.success(options))
+                    emit(
+                        Result.success(
+                            batch.copy(streams = options),
+                        ),
+                    )
                 }
             }
         }
@@ -997,6 +1011,24 @@ class AnimeRepository(
             )
         }
     }.flowOn(Dispatchers.IO)
+
+    /** Resolves a single server/hoster after manual browser verification using shared cookies. */
+    suspend fun streamsForServer(
+        sourceId: Long,
+        episodeUrl: String,
+        server: String,
+    ): Result<List<StreamOption>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val source = catalogueOrThrow(sourceId)
+            val stub = SEpisode.create().apply { url = episodeUrl }
+            val options = if (source is AnimeHttpSource && servesHosters(source)) {
+                source.loadHosterByName(stub, server)
+            } else {
+                source.getVideoList(stub).map { it.toStreamOption() }
+            }
+            options.filter { it.url.isNotBlank() }
+        }
+    }
 
     // --------------------------------------------------------------- helpers
 

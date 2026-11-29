@@ -79,6 +79,7 @@ import space.nicart.watchbox.core.ui.wbType
 import space.nicart.watchbox.data.remote.SubtitleResult
 import space.nicart.watchbox.data.remote.labelRes
 import space.nicart.watchbox.domain.EpisodeEntry
+import space.nicart.watchbox.domain.ServerVerification
 import space.nicart.watchbox.domain.StreamOption
 import space.nicart.watchbox.domain.SubtitleGroup
 import space.nicart.watchbox.ui.components.EPISODE_NUMBER_GAP
@@ -146,6 +147,8 @@ internal fun PlayerPanels(
     selectedAudioIndex: Int = -1,
     /** Selects an embedded audio track by index. */
     onSelectAudioTrack: (Int) -> Unit = {},
+    /** Opens the visible WebView for a server that needs manual Cloudflare verification. */
+    onVerifyServer: (ServerVerification) -> Unit = {},
 ) {
     val visible = panel != PlayerPanel.NONE
     val panelFocus = remember { FocusRequester() }
@@ -233,28 +236,55 @@ internal fun PlayerPanels(
                     // over where the new server has them, so picking a server does
                     // not silently discard a chosen resolution - see pickStream.
                     PlayerPanel.SERVER -> {
+                        val tokens = MaterialTheme.wb
                         val current = state.selectedStream?.facets
                         val servers = state.streams.serverOptions()
                         val best = state.streams.serverBestQuality()
+                        val pendingVerifications = state.verificationServers.filter { v ->
+                            servers.none { it == v.server || it.startsWith("${v.server}/") }
+                        }
+                        val entries = pendingVerifications.map { it.server } + servers
+                        val activeServerIndex = servers.indexOf(current?.server)
                         PanelList(
                             title = stringResource(R.string.player_server),
-                            entries = servers,
-                            selectedIndex = servers.indexOf(current?.server),
-                            // Server names say nothing about what they carry, so the
-                            // best resolution each one offers is shown alongside.
-                            secondary = servers.map { server ->
+                            entries = entries,
+                            selectedIndex = if (activeServerIndex >= 0) {
+                                pendingVerifications.size + activeServerIndex
+                            } else {
+                                -1
+                            },
+                            // Cloudflare-gated servers sit at the top in the app's accent
+                            // colour so manual verification is immediately visible; playable
+                            // servers follow with their best resolution.
+                            secondary = pendingVerifications.map { verification ->
+                                if (verification.server in state.verifyingServers) {
+                                    stringResource(R.string.player_server_verifying)
+                                } else {
+                                    stringResource(R.string.player_server_needs_verification)
+                                }
+                            } + servers.map { server ->
                                 best[server]?.let {
                                     stringResource(R.string.player_server_up_to, it)
                                 }
                             },
+                            secondaryColors = pendingVerifications.map { tokens.colors.accent } +
+                                List(servers.size) { null },
                             onSelect = { index ->
-                                servers.getOrNull(index)?.let { server ->
-                                    pickStream(
-                                        streams = state.streams,
-                                        server = server,
-                                        quality = current?.quality,
-                                        dub = current?.dub,
-                                    )?.let(onSelectStream)
+                                if (index < pendingVerifications.size) {
+                                    pendingVerifications.getOrNull(index)?.let { verification ->
+                                        if (verification.server !in state.verifyingServers) {
+                                            onVerifyServer(verification)
+                                        }
+                                    }
+                                } else {
+                                    servers.getOrNull(index - pendingVerifications.size)?.let { server ->
+                                        pickStream(
+                                            streams = state.streams,
+                                            server = server,
+                                            quality = current?.quality,
+                                            dub = current?.dub,
+                                        )?.let(onSelectStream)
+                                    }
                                 }
                             },
                         )
@@ -748,6 +778,7 @@ private fun PanelList(
      * chosen, and a null leaves the row exactly as it was.
      */
     secondary: List<String?> = emptyList(),
+    secondaryColors: List<Color?> = emptyList(),
 ) {
     val tokens = MaterialTheme.wb
 
@@ -808,7 +839,7 @@ private fun PanelList(
                                 color = if (selected) {
                                     tokens.colors.onAccent
                                 } else {
-                                    tokens.colors.textMuted
+                                    secondaryColors.getOrNull(index) ?: tokens.colors.textMuted
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

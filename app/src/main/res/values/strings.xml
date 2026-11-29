@@ -210,6 +210,8 @@
     <string name="player_dub">Audio</string>
     <string name="player_quality_requires_dub_short">only</string>
     <string name="player_server_up_to">Up to %1$s</string>
+    <string name="player_server_needs_verification">Needs user verification</string>
+    <string name="player_server_verifying">Verifying…</string>
     <string name="player_subtitle_embedded">In this file</string>
     <string name="player_subtitle_track">Track</string>
     <string name="player_subtitle_downloaded">Downloaded</string>

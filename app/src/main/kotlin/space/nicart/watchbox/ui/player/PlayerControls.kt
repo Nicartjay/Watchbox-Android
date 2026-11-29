@@ -771,6 +771,10 @@ private fun ProgressControls(
                     // counting dubs alone left its tracks unreachable.
                     val facets = state.selectedStream?.facets
                     val servers = state.streams.serverOptions()
+                    val pendingVerificationCount = state.verificationServers.count { v ->
+                        servers.none { it == v.server || it.startsWith("${v.server}/") }
+                    }
+                    val totalServers = servers.size + pendingVerificationCount
                     // Counted as rows, not as distinct resolutions: a server
                     // offering several releases at one height has a row for each,
                     // and hiding the pill because they agree on the number left
@@ -783,7 +787,7 @@ private fun ProgressControls(
                     // offered even for a single server in that case: a second one may be
                     // seconds away, and hiding the way in until it arrives means the control
                     // appears from nowhere mid-playback.
-                    if (servers.size > 1 || (state.isLoadingMoreStreams && servers.isNotEmpty())) {
+                    if (totalServers > 1 || (state.isLoadingMoreStreams && totalServers > 0)) {
                         ActionPill(
                             icon = Icons.Rounded.Dns,
                             label = facets?.server ?: stringResource(R.string.player_server),

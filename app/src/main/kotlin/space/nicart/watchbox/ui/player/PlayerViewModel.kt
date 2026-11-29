@@ -16,6 +16,7 @@ import space.nicart.watchbox.data.local.WatchHistoryEntry
 import space.nicart.watchbox.domain.AnimeDetail
 import space.nicart.watchbox.domain.AnimeRepository
 import space.nicart.watchbox.domain.EpisodeEntry
+import space.nicart.watchbox.domain.ServerVerification
 import space.nicart.watchbox.data.remote.SubtitleQuery
 import space.nicart.watchbox.data.remote.SubtitleResult
 import space.nicart.watchbox.domain.StreamOption
@@ -117,6 +118,10 @@ data class PlayerUiState(
     val detail: AnimeDetail? = null,
     val episode: EpisodeEntry? = null,
     val streams: List<StreamOption> = emptyList(),
+    /** Servers blocked behind Cloudflare that can be opened in WebView for manual verification. */
+    val verificationServers: List<ServerVerification> = emptyList(),
+    /** Servers currently being re-resolved right after the user returned from WebView. */
+    val verifyingServers: Set<String> = emptySet(),
     val selectedStream: StreamOption? = null,
     val selectedSubtitleIndex: Int = -1,
     val subtitlePreference: SubtitlePreference = SubtitlePreference(),
@@ -259,6 +264,8 @@ class PlayerViewModel(
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     private var resolveJob: Job? = null
+    private val verifyJobs = mutableMapOf<String, Job>()
+    private val verifiedServerStreams = mutableMapOf<String, List<StreamOption>>()
     private var episodeJob: Job? = null
     private var autoNextJob: Job? = null
 
@@ -493,6 +500,9 @@ class PlayerViewModel(
     private fun resolve(episode: EpisodeEntry) {
         resolveJob?.cancel()
         resolveTicker?.cancel()
+        verifyJobs.values.forEach(Job::cancel)
+        verifyJobs.clear()
+        verifiedServerStreams.clear()
 
         _uiState.value = _uiState.value.copy(
             isResolving = true,
@@ -501,6 +511,8 @@ class PlayerViewModel(
             errorMessage = null,
             verificationRequest = null,
             streams = emptyList(),
+            verificationServers = emptyList(),
+            verifyingServers = emptySet(),
             selectedStream = null,
             selectedSubtitleIndex = -1,
             selectedEmbeddedSubtitleIndex = -1,
@@ -544,13 +556,22 @@ class PlayerViewModel(
 
             var playing = false
 
-            repository.streamsFlow(sourceId, episode.url).collect { result ->
+            repository.streamBatchesFlow(sourceId, episode.url).collect { result ->
                 // A blocking extension may return after cancellation. Rapid reel swipes
                 // must never let that old response replace the newly selected episode.
                 currentCoroutineContext().ensureActive()
                 if (_uiState.value.episode?.url != episode.url) return@collect
                 result
-                    .onSuccess { streams ->
+                    .onSuccess { batch ->
+                        val verified = verifiedServerStreams.values.flatten()
+                        val mergedStreams = if (verified.isEmpty()) {
+                            batch.streams
+                        } else {
+                            (batch.streams + verified).distinctBy { it.url }
+                        }
+                        val pendingVerifications = batch.verificationServers.filterNot {
+                            it.server in verifiedServerStreams
+                        }
                         // The first batch starts playback. Later ones only widen the picker.
                         //
                         // Re-choosing on every emission would restart the video each time a
@@ -559,7 +580,10 @@ class PlayerViewModel(
                         // made once, from what was available then, and changing it afterwards
                         // is the viewer's to make.
                         if (playing) {
-                            _uiState.value = _uiState.value.copy(streams = streams)
+                            _uiState.value = _uiState.value.copy(
+                                streams = mergedStreams,
+                                verificationServers = pendingVerifications,
+                            )
                             return@onSuccess
                         }
 
@@ -569,14 +593,15 @@ class PlayerViewModel(
                         // Nearest at or below the setting - see defaultStream for why an exact
                         // match was wrong, and why no setting means the source's own order is
                         // kept.
-                        val chosen = defaultStream(streams, preferredHeight)
+                        val chosen = defaultStream(mergedStreams, preferredHeight)
 
                         _uiState.value = _uiState.value.copy(
                             isResolving = false,
                             // Marks the picker incomplete without blanking the video: more
                             // backends may still report in behind what is already playing.
                             isLoadingMoreStreams = true,
-                            streams = streams,
+                            streams = mergedStreams,
+                            verificationServers = pendingVerifications,
                             selectedStream = chosen,
                             externalSubtitles = offlineSubtitles,
                             errorMessage = if (chosen == null) NO_STREAM else null,
@@ -626,6 +651,76 @@ class PlayerViewModel(
 
         _uiState.value = _uiState.value.copy(audioLanguage = code)
         viewModelScope.launch { store.setAudioLanguage(code) }
+    }
+
+    /** Re-queries a single server after the user completes manual Cloudflare verification in WebView. */
+    fun retryVerifiedServer(server: String) {
+        val episode = _uiState.value.episode ?: return
+        verifyJobs.remove(server)?.cancel()
+        _uiState.value = _uiState.value.copy(
+            verifyingServers = _uiState.value.verifyingServers + server,
+        )
+
+        verifyJobs[server] = viewModelScope.launch {
+            val result = repository.streamsForServer(sourceId, episode.url, server)
+            currentCoroutineContext().ensureActive()
+            if (_uiState.value.episode?.url != episode.url) return@launch
+
+            result
+                .onSuccess { newStreams ->
+                    verifiedServerStreams[server] = newStreams
+                    val current = _uiState.value
+                    val merged = if (newStreams.isEmpty()) {
+                        current.streams
+                    } else {
+                        (current.streams + newStreams).distinctBy { it.url }
+                    }
+                    val remainingVerifications = current.verificationServers.filterNot {
+                        it.server.equals(server, ignoreCase = true)
+                    }
+                    _uiState.value = current.copy(
+                        streams = merged,
+                        verificationServers = remainingVerifications,
+                        verifyingServers = current.verifyingServers - server,
+                    )
+                    if (newStreams.isNotEmpty()) {
+                        val currentFacets = current.selectedStream?.facets
+                        val chosen = pickStream(
+                            streams = merged,
+                            server = newStreams.first().facets.server,
+                            quality = currentFacets?.quality,
+                            dub = currentFacets?.dub,
+                        ) ?: newStreams.first()
+                        selectStream(chosen)
+                    }
+                }
+                .onFailure { error ->
+                    val current = _uiState.value
+                    val updatedRequest = error.cloudflareRequest()
+                    val updatedVerifications = if (updatedRequest != null) {
+                        val existing = current.verificationServers.any {
+                            it.server.equals(server, ignoreCase = true)
+                        }
+                        if (existing) {
+                            current.verificationServers.map {
+                                if (it.server.equals(server, ignoreCase = true)) {
+                                    it.copy(request = updatedRequest)
+                                } else {
+                                    it
+                                }
+                            }
+                        } else {
+                            current.verificationServers + ServerVerification(server, updatedRequest)
+                        }
+                    } else {
+                        current.verificationServers
+                    }
+                    _uiState.value = current.copy(
+                        verificationServers = updatedVerifications,
+                        verifyingServers = current.verifyingServers - server,
+                    )
+                }
+        }
     }
 
     // ---------------------------------------------------------- selections

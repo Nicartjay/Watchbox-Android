@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
+import okhttp3.Request
 
 /**
  * UI-facing models.
@@ -312,6 +313,18 @@ data class EpisodeEntry(
         val GENERIC_NAME = Regex("""(?i)^(episode|ep\.?|cap[íi]tulo)?\s*\d+(\.\d+)?$""")
     }
 }
+
+/** A server/hoster blocked behind a Cloudflare challenge awaiting manual verification. */
+data class ServerVerification(
+    val server: String,
+    val request: Request,
+)
+
+/** One progressive stream emission plus any servers needing manual user verification. */
+data class StreamBatch(
+    val streams: List<StreamOption> = emptyList(),
+    val verificationServers: List<ServerVerification> = emptyList(),
+)
 
 /** A playable stream plus its tracks. */
 data class StreamOption(
