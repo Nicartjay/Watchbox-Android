@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,13 +79,21 @@ fun CastButton(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
+    val shape = RoundedCornerShape(12.dp)
 
     Box(
         modifier = Modifier
-            .size(size + 16.dp)
-            .adaptiveFocus(interaction, androidx.compose.foundation.shape.CircleShape)
-            .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(Color.Black.copy(alpha = 0.35f))
+            .size(size + 18.dp)
+            .adaptiveFocus(interaction, shape, scale = false)
+            .clip(shape)
+            .background(
+                if (isCasting) tokens.colors.accent.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.52f),
+            )
+            .border(
+                width = 1.dp,
+                color = if (isCasting) tokens.colors.accent.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.16f),
+                shape = shape,
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -94,7 +104,6 @@ fun CastButton(
         Icon(
             imageVector = if (isCasting) Icons.Filled.CastConnected else Icons.Filled.Cast,
             contentDescription = stringResource(R.string.cast_button),
-            // Tinted while connected so the state is readable at a glance.
             tint = if (isCasting) tokens.colors.accent else Color.White,
             modifier = Modifier.size(size),
         )
@@ -149,13 +158,16 @@ fun CastPanel(
         exit = androidx.compose.animation.slideOutHorizontally(tween(200)) { it },
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+            val drawerShape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
             Column(
                 modifier = Modifier
-                    .width(420.dp)
+                    .widthIn(max = 400.dp)
+                    .fillMaxWidth(0.88f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+                    .clip(drawerShape)
                     .background(tokens.colors.surfaceElevated)
-                    .padding(24.dp),
+                    .border(1.dp, tokens.colors.borderSubtle, drawerShape)
+                    .padding(22.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

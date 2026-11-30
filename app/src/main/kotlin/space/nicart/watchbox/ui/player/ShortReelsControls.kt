@@ -1,6 +1,7 @@
 package space.nicart.watchbox.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -245,14 +245,25 @@ internal fun ShortReelsControls(
                         modifier = Modifier.align(Alignment.Center).size(42.dp),
                     )
                 } else if (showPlaybackControl || !isPlaying) {
-                    ReelIconButton(
-                        icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        label = stringResource(
-                            if (isPlaying) R.string.player_pause else R.string.action_play,
-                        ),
+                    val playShape = RoundedCornerShape(18.dp)
+                    IconButton(
                         onClick = onPlayPause,
-                        modifier = Modifier.align(Alignment.Center).size(72.dp),
-                    )
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(66.dp)
+                            .clip(playShape)
+                            .background(accent.copy(alpha = 0.92f))
+                            .border(1.dp, Color.White.copy(alpha = 0.24f), playShape),
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = stringResource(
+                                if (isPlaying) R.string.player_pause else R.string.action_play,
+                            ),
+                            tint = MaterialTheme.wb.colors.onAccent,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
                 }
             }
 
@@ -350,19 +361,21 @@ private fun ReelIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val shape = RoundedCornerShape(12.dp)
     IconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.35f)),
+            .size(46.dp)
+            .clip(shape)
+            .background(Color.Black.copy(alpha = 0.50f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = Color.White.copy(alpha = if (enabled) 1f else 0.3f),
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(24.dp),
         )
     }
 }

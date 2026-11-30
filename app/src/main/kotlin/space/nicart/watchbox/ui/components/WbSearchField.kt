@@ -162,9 +162,9 @@ fun WbSearchField(
             },
         ),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = tokens.colors.surfaceCard,
+            focusedContainerColor = tokens.colors.surfaceElevated,
             unfocusedContainerColor = tokens.colors.surfaceCard,
-            focusedBorderColor = tokens.colors.borderDefault,
+            focusedBorderColor = tokens.colors.accent.copy(alpha = 0.72f),
             unfocusedBorderColor = tokens.colors.borderSubtle,
             focusedTextColor = tokens.colors.textPrimary,
             unfocusedTextColor = tokens.colors.textPrimary,

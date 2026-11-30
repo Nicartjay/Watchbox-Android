@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import space.nicart.watchbox.core.ui.AppTheme
+import space.nicart.watchbox.core.ui.CustomThemePalette
 import space.nicart.watchbox.data.local.AppSettings
 import space.nicart.watchbox.data.local.WatchBoxStore
 import space.nicart.watchbox.data.remote.SubtitleProvider
@@ -27,9 +28,14 @@ import space.nicart.watchbox.data.remote.UpdateResult
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import space.nicart.watchbox.core.system.AppCacheManager
 import space.nicart.watchbox.download.DownloadController
 import space.nicart.watchbox.download.DownloadStorage
 import space.nicart.watchbox.download.DownloadVolume
+import space.nicart.watchbox.extension.ExtensionManager
+import space.nicart.watchbox.extension.ExtensionUpdateCounts
+import space.nicart.watchbox.extension.model.Extension
+import space.nicart.watchbox.extension.model.InstallStep
 
 /** What the update row is currently showing. */
 sealed interface UpdateUiState {
@@ -49,13 +55,67 @@ class SettingsViewModel(
     private val updateInstaller: UpdateInstaller,
     private val downloads: DownloadController,
     private val downloadStorage: DownloadStorage,
+    private val cacheManager: AppCacheManager,
+    private val extensionManager: ExtensionManager,
     val currentVersion: String,
 ) : ViewModel() {
+
+    /** Installed extensions, so Settings can list them and open each extension's preferences. */
+    val installedExtensions: StateFlow<List<Extension.Installed>> = extensionManager.installed
+
+    /** Pending extension updates split by standard vs short-reels collections. */
+    val extensionUpdateCounts: StateFlow<ExtensionUpdateCounts> = extensionManager.updateCounts
+
+    private val _updatingExtensions = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Packages currently downloading/installing an update from Settings. */
+    val updatingExtensions: StateFlow<Set<String>> = _updatingExtensions.asStateFlow()
+
+    /** Updates an installed extension directly from Settings. */
+    fun updateExtension(extension: Extension.Installed) {
+        if (extension.pkgName in _updatingExtensions.value) return
+        val newer = extensionManager.available.value
+            .firstOrNull { it.pkgName == extension.pkgName } ?: return
+
+        viewModelScope.launch {
+            _updatingExtensions.value = _updatingExtensions.value + extension.pkgName
+            try {
+                extensionManager.install(newer).collect { step ->
+                    if (step == InstallStep.Installed) {
+                        extensionManager.reloadInstalled()
+                    }
+                    if (step.isCompleted) {
+                        _updatingExtensions.value = _updatingExtensions.value - extension.pkgName
+                    }
+                }
+            } finally {
+                _updatingExtensions.value = _updatingExtensions.value - extension.pkgName
+            }
+        }
+    }
+
+    /** Removes an installed extension directly from Settings. */
+    fun uninstallExtension(extension: Extension.Installed) {
+        viewModelScope.launch {
+            extensionManager.uninstall(extension.pkgName)
+        }
+    }
 
     private val _storage = MutableStateFlow(StorageUiState())
 
     /** Disk usage, measured rather than totalled from the registry. */
     val storage: StateFlow<StorageUiState> = _storage.asStateFlow()
+
+    /**
+     * Currently selected Settings category name, retained in the ViewModel so pushing
+     * Extensions or SourceSettings and navigating back restores the exact section.
+     */
+    private val _activeSectionName = MutableStateFlow("APPEARANCE")
+    val activeSectionName: StateFlow<String> = _activeSectionName.asStateFlow()
+
+    fun selectSection(name: String) {
+        _activeSectionName.value = name
+    }
 
     /**
      * Re-measures disk usage.
@@ -68,9 +128,7 @@ class SettingsViewModel(
     fun refreshStorage() {
         viewModelScope.launch {
             val used = withContext(Dispatchers.IO) { downloadStorage.usedBytes() }
-            val videoCache = withContext(Dispatchers.IO) {
-                space.nicart.watchbox.ui.player.ProgressiveTempFile.cacheSize(downloadStorage.cacheDir)
-            }
+            val caches = cacheManager.measure()
             val volumeId = store.currentSettings().downloadVolume
             val volumes = withContext(Dispatchers.IO) { downloadStorage.volumes() }
             _storage.value = StorageUiState(
@@ -80,7 +138,10 @@ class SettingsViewModel(
                     ?: 0L,
                 volumes = volumes,
                 selectedVolume = volumeId ?: volumes.firstOrNull()?.id,
-                videoCacheBytes = videoCache,
+                videoCacheBytes = caches.videoBytes,
+                imageCacheBytes = caches.imageBytes,
+                webViewCacheBytes = caches.webViewBytes,
+                networkCacheBytes = caches.networkBytes,
             )
         }
     }
@@ -91,9 +152,31 @@ class SettingsViewModel(
      */
     fun clearVideoCache() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                space.nicart.watchbox.ui.player.ProgressiveTempFile.clearStale(downloadStorage.cacheDir)
-            }
+            cacheManager.clearVideoCache()
+            refreshStorage()
+        }
+    }
+
+    /** Clears Coil's memory & disk image cache along with the daily TMDB artwork cache. */
+    fun clearImageCache() {
+        viewModelScope.launch {
+            cacheManager.clearImageCache()
+            refreshStorage()
+        }
+    }
+
+    /** Clears WebView's HTTP cache, site storage, and shared cookies. */
+    fun clearWebViewCache() {
+        viewModelScope.launch {
+            cacheManager.clearWebViewCache()
+            refreshStorage()
+        }
+    }
+
+    /** Clears every cache in one action: images, artwork, WebView, video temp files, and HTTP cache. */
+    fun clearAllCache() {
+        viewModelScope.launch {
+            cacheManager.clearAllCache()
             refreshStorage()
         }
     }
@@ -236,6 +319,18 @@ class SettingsViewModel(
         viewModelScope.launch { store.setTheme(theme) }
     }
 
+    fun selectCustomPalette(paletteId: String) {
+        viewModelScope.launch { store.selectCustomPalette(paletteId) }
+    }
+
+    fun saveCustomPalette(palette: CustomThemePalette) {
+        viewModelScope.launch { store.saveCustomPalette(palette, activate = true) }
+    }
+
+    fun deleteCustomPalette(paletteId: String) {
+        viewModelScope.launch { store.deleteCustomPalette(paletteId) }
+    }
+
     fun setBackgroundPlayback(enabled: Boolean) {
         viewModelScope.launch { store.setBackgroundPlayback(enabled) }
     }
@@ -352,6 +447,8 @@ class SettingsViewModel(
             updateInstaller: UpdateInstaller,
             downloads: DownloadController,
             downloadStorage: DownloadStorage,
+            cacheManager: AppCacheManager,
+            extensionManager: ExtensionManager,
             currentVersion: String,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -361,6 +458,8 @@ class SettingsViewModel(
                 updateInstaller = updateInstaller,
                 downloads = downloads,
                 downloadStorage = downloadStorage,
+                cacheManager = cacheManager,
+                extensionManager = extensionManager,
                 currentVersion = currentVersion,
             ) as T
         }
@@ -375,4 +474,18 @@ data class StorageUiState(
     val selectedVolume: String? = null,
     /** Bytes held by "no seek" temp files. */
     val videoCacheBytes: Long = 0L,
-)
+    /** Bytes held by Coil's image cache and the daily TMDB artwork cache. */
+    val imageCacheBytes: Long = 0L,
+    /** Bytes held by WebView's HTTP cache and site data. */
+    val webViewCacheBytes: Long = 0L,
+    /** Bytes held by OkHttp's shared network cache. */
+    val networkCacheBytes: Long = 0L,
+) {
+    val totalCacheBytes: Long
+        get() = videoCacheBytes + imageCacheBytes + webViewCacheBytes + networkCacheBytes
+
+    val selectedVolumeTotalBytes: Long
+        get() = volumes.firstOrNull { it.id == selectedVolume }?.totalBytes
+            ?: volumes.firstOrNull()?.totalBytes
+            ?: 0L
+}

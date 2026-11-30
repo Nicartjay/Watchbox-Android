@@ -8,6 +8,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -107,19 +108,20 @@ fun SkipSegmentButton(
         // the time the button animates out, and reading it there would blank the text mid-exit.
         val shown = active ?: return@AnimatedVisibility
 
+        val skipShape = RoundedCornerShape(SKIP_CORNER)
+
         Row(
             modifier = Modifier
                 .focusRequester(focusRequester)
-                // A rounded rectangle rather than a pill: 999.dp made the ends fully circular,
-                // which read as a floating chip. 12.dp keeps it a button.
-                .adaptiveFocus(interaction, RoundedCornerShape(SKIP_CORNER), scale = false)
-                .clip(RoundedCornerShape(SKIP_CORNER))
-                .background(tokens.colors.surfaceElevated.copy(alpha = 0.92f))
+                .adaptiveFocus(interaction, skipShape, scale = false)
+                .clip(skipShape)
+                .background(tokens.colors.surfaceElevated.copy(alpha = 0.94f))
+                .border(1.dp, tokens.colors.accent.copy(alpha = 0.52f), skipShape)
                 .clickable(
                     interactionSource = interaction,
                     indication = LocalIndication.current,
                 ) { onSkip(shown.endMs) }
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -131,14 +133,14 @@ fun SkipSegmentButton(
                         SkipKind.RECAP -> R.string.player_skip_recap
                     },
                 ),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
                 color = tokens.colors.textPrimary,
             )
             Icon(
                 imageVector = Icons.Rounded.SkipNext,
                 contentDescription = null,
-                tint = tokens.colors.textPrimary,
+                tint = tokens.colors.accent,
                 modifier = Modifier.size(20.dp),
             )
         }

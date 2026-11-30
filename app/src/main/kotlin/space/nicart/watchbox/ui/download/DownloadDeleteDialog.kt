@@ -226,6 +226,8 @@ data class DownloadDeleteTarget(
      * something still downloading reads as though it were already complete.
      */
     val unfinished: Boolean = false,
+    /** Every download key to remove on confirm; defaults to [key] for single-item deletes. */
+    val keys: List<String> = listOf(key),
 )
 
 @Composable

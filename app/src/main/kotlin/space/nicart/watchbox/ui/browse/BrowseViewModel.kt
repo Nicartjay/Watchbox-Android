@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.network.interceptor.cloudflareRequest
 import okhttp3.Request
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +18,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import space.nicart.watchbox.core.network.DAILY_CACHE_MILLIS
 import space.nicart.watchbox.domain.AnimeCard
 import space.nicart.watchbox.domain.AnimeRepository
 import space.nicart.watchbox.domain.friendlyMessage
@@ -24,6 +32,7 @@ import space.nicart.watchbox.extension.ExtensionManager
 import space.nicart.watchbox.extension.SourceCollection
 import space.nicart.watchbox.extension.isShortReelsProvider
 import space.nicart.watchbox.extension.model.Extension
+import java.io.File
 
 /** One installed, browsable source. */
 data class SourceEntry(
@@ -99,11 +108,38 @@ data class BrowseUiState(
     val verificationRequest: Request? = null,
 )
 
-/** Backs the source list on the Browse tab. */
+/** One poster shown in a source card's 6-poster popular preview strip. */
+@Serializable
+data class SourcePreviewItem(
+    val title: String,
+    val posterUrl: String? = null,
+)
+
+@Serializable
+private data class CachedSourcePreview(
+    val savedAtMs: Long,
+    val items: List<SourcePreviewItem>,
+)
+
+/** Loading state of a source's 6-poster popular preview strip. */
+sealed interface SourcePreviewState {
+    data object Loading : SourcePreviewState
+    data class Loaded(val items: List<SourcePreviewItem>) : SourcePreviewState
+    data object Unavailable : SourcePreviewState
+}
+
+/** Backs the source list on the Browse tab, including cached 6-poster popular previews. */
 class SourceListViewModel(
     extensions: ExtensionManager,
+    private val repository: AnimeRepository? = null,
     val collection: SourceCollection = SourceCollection.ALL,
+    private val previewCacheDir: File? = null,
 ) : ViewModel() {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
 
     /**
      * Built by walking the installed extensions rather than [ExtensionManager.catalogueSources],
@@ -118,15 +154,99 @@ class SourceListViewModel(
             initialValue = emptyList(),
         )
 
+    private val _previews = MutableStateFlow<Map<Long, SourcePreviewState>>(emptyMap())
+
+    /** First 6 popular posters per source id, cached daily on disk. */
+    val previews: StateFlow<Map<Long, SourcePreviewState>> = _previews.asStateFlow()
+
+    private val requestedIds = mutableSetOf<Long>()
+    private val previewPermits = Semaphore(MAX_CONCURRENT_PREVIEWS)
+
+    init {
+        viewModelScope.launch {
+            sources.collect { list ->
+                list.forEach { source ->
+                    if (requestedIds.add(source.id)) {
+                        loadPreview(source.id)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadPreview(sourceId: Long) {
+        val repo = repository ?: return
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { readDiskPreview(sourceId) }
+            if (cached != null && cached.second && cached.first.isNotEmpty()) {
+                _previews.value = _previews.value + (sourceId to SourcePreviewState.Loaded(cached.first))
+                return@launch
+            }
+
+            if (cached != null && cached.first.isNotEmpty()) {
+                // Show yesterday's cached posters immediately while refreshing in the background.
+                _previews.value = _previews.value + (sourceId to SourcePreviewState.Loaded(cached.first))
+            } else {
+                _previews.value = _previews.value + (sourceId to SourcePreviewState.Loading)
+            }
+
+            val fresh = previewPermits.withPermit {
+                withTimeoutOrNull(PREVIEW_TIMEOUT_MS) {
+                    repo.popular(sourceId, page = 1).getOrNull()
+                }
+            }
+                ?.take(PREVIEW_POSTER_COUNT)
+                ?.map { card -> SourcePreviewItem(title = card.title, posterUrl = card.displayPoster) }
+                .orEmpty()
+
+            if (fresh.isNotEmpty()) {
+                _previews.value = _previews.value + (sourceId to SourcePreviewState.Loaded(fresh))
+                withContext(Dispatchers.IO) { writeDiskPreview(sourceId, fresh) }
+            } else if (cached == null || cached.first.isEmpty()) {
+                _previews.value = _previews.value + (sourceId to SourcePreviewState.Unavailable)
+            }
+        }
+    }
+
+    private fun previewFile(sourceId: Long): File? =
+        previewCacheDir?.let { File(it, "$sourceId.json") }
+
+    private fun readDiskPreview(sourceId: Long): Pair<List<SourcePreviewItem>, Boolean>? {
+        val file = previewFile(sourceId)?.takeIf { it.isFile } ?: return null
+        return runCatching {
+            val cached = json.decodeFromString<CachedSourcePreview>(file.readText())
+            val fresh = System.currentTimeMillis() - cached.savedAtMs < DAILY_CACHE_MILLIS
+            cached.items to fresh
+        }.getOrNull()
+    }
+
+    private fun writeDiskPreview(sourceId: Long, items: List<SourcePreviewItem>) {
+        val file = previewFile(sourceId) ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(
+                json.encodeToString(
+                    CachedSourcePreview(savedAtMs = System.currentTimeMillis(), items = items),
+                ),
+            )
+        }
+    }
+
     companion object {
+        const val PREVIEW_POSTER_COUNT = 6
+        private const val MAX_CONCURRENT_PREVIEWS = 3
+        private const val PREVIEW_TIMEOUT_MS = 10_000L
+
         fun factory(
             extensions: ExtensionManager,
+            repository: AnimeRepository? = null,
             collection: SourceCollection = SourceCollection.ALL,
+            previewCacheDir: File? = null,
         ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    SourceListViewModel(extensions, collection) as T
+                    SourceListViewModel(extensions, repository, collection, previewCacheDir) as T
             }
     }
 }

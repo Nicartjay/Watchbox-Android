@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -18,13 +19,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
@@ -54,10 +62,8 @@ import space.nicart.watchbox.ui.extensions.ExtensionIconSlot
 /**
  * Source button for the bottom of the navigation rail.
  *
- * Mirrors the rail's own items: an icon while collapsed, icon plus name once the rail
- * expands. The source is the closest thing this app has to a channel, so it belongs
- * with navigation rather than floating over the home artwork - and putting it in the
- * rail means search can share it without growing a second control.
+ * Mirrors the rail's own items: a framed source icon while collapsed, icon plus active
+ * source label and swap glyph once the rail expands.
  */
 @Composable
 fun TvRailSourceButton(
@@ -69,12 +75,16 @@ fun TvRailSourceButton(
     val interaction = rememberFocusInteraction()
     if (source == null) return
 
+    val cardShape = RoundedCornerShape(12.dp)
+    val iconFrameShape = RoundedCornerShape(8.dp)
+
     Row(
         modifier = Modifier
             .then(if (expanded) Modifier.fillMaxWidth() else Modifier.size(48.dp))
-            .tvFocusOutline(interaction, RoundedCornerShape(12.dp))
-            .clip(RoundedCornerShape(12.dp))
-            .background(tokens.colors.surface.copy(alpha = 0.85f))
+            .tvFocusOutline(interaction, cardShape)
+            .clip(cardShape)
+            .background(tokens.colors.surfaceCard.copy(alpha = 0.92f))
+            .border(1.dp, tokens.colors.borderSubtle, cardShape)
             // clickable only, and after the outline: a separate focusable() placed
             // before it swallows the D-pad centre key, so the button would highlight
             // but never open.
@@ -83,27 +93,57 @@ fun TvRailSourceButton(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = if (expanded) 12.dp else 0.dp, vertical = 12.dp),
+            .padding(
+                horizontal = if (expanded) 10.dp else 0.dp,
+                vertical = if (expanded) 9.dp else 0.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (expanded) {
-            Arrangement.spacedBy(12.dp)
+            Arrangement.spacedBy(10.dp)
         } else {
             Arrangement.Center
         },
     ) {
-        ExtensionIconSlot(
-            drawable = source.icon,
-            iconUrl = null,
-            modifier = Modifier.size(24.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(iconFrameShape)
+                .background(tokens.colors.surfaceElevated)
+                .border(1.dp, tokens.colors.borderSubtle, iconFrameShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            ExtensionIconSlot(
+                drawable = source.icon,
+                iconUrl = null,
+                modifier = Modifier.size(22.dp),
+            )
+        }
 
         if (expanded) {
-            Text(
-                text = source.name,
-                style = MaterialTheme.typography.bodyLarge,
-                color = tokens.colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "SOURCE",
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
+                    letterSpacing = 0.8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.colors.textMuted,
+                    maxLines = 1,
+                )
+                Text(
+                    text = source.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.SwapHoriz,
+                contentDescription = null,
+                tint = tokens.colors.textMuted,
+                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -127,6 +167,7 @@ fun TvSourcePickerPanel(
     val tokens = MaterialTheme.wb
     val panelFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
+    val drawerShape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
 
     // Closes the drawer instead of leaving the app. The picker opens from the rail on
     // the root Tabs destination, where nothing is left to pop, so an unhandled Back
@@ -161,7 +202,7 @@ fun TvSourcePickerPanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.4f))
+                .background(Color.Black.copy(alpha = 0.55f))
                 .clickable(onClick = onDismiss),
         )
     }
@@ -176,8 +217,9 @@ fun TvSourcePickerPanel(
                 modifier = Modifier
                     .width(420.dp)
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+                    .clip(drawerShape)
                     .background(tokens.colors.surfaceElevated)
+                    .border(1.dp, tokens.colors.borderSubtle, drawerShape)
                     // Keeps D-pad focus inside the drawer: the rail behind is still laid
                     // out and focusable, so without this Up and Down drive the hidden
                     // tabs and the picker can never be reached with a remote.
@@ -187,12 +229,21 @@ fun TvSourcePickerPanel(
                     // Back closes it instead.
                     .focusProperties { exit = { FocusRequester.Cancel } }
                     .focusGroup()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
                     .padding(24.dp),
             ) {
                 Text(
                     text = stringResource(R.string.tv_source_picker_title),
                     style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
                     color = tokens.colors.textPrimary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${sources.size} installed",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.colors.textMuted,
                 )
                 Spacer(Modifier.height(16.dp))
 
@@ -234,30 +285,56 @@ private fun TvSourceRow(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
+    val rowShape = RoundedCornerShape(12.dp)
+    val iconShape = RoundedCornerShape(8.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             // Before clip: clipping first would cut the scaled edge and the outline.
-            .tvFocusable(interaction, RoundedCornerShape(10.dp), focusedScale = 1.02f)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (isSelected) tokens.colors.accent else tokens.colors.surface)
+            .tvFocusable(interaction, rowShape, focusedScale = 1.02f)
+            .clip(rowShape)
+            .background(
+                if (isSelected) {
+                    tokens.colors.accent.copy(alpha = 0.16f)
+                } else {
+                    tokens.colors.surfaceCard
+                },
+            )
+            .border(
+                width = 1.dp,
+                color = if (isSelected) {
+                    tokens.colors.accent.copy(alpha = 0.45f)
+                } else {
+                    tokens.colors.borderSubtle
+                },
+                shape = rowShape,
+            )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ExtensionIconSlot(
-            drawable = source.icon,
-            iconUrl = null,
-            modifier = Modifier.size(30.dp),
-        )
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(iconShape)
+                .background(tokens.colors.surfaceElevated)
+                .border(1.dp, tokens.colors.borderSubtle, iconShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            ExtensionIconSlot(
+                drawable = source.icon,
+                iconUrl = null,
+                modifier = Modifier.size(26.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = source.name,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isSelected) tokens.colors.onAccent else tokens.colors.textPrimary,
+                color = tokens.colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -265,11 +342,23 @@ private fun TvSourceRow(
                 Text(
                     text = source.lang.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isSelected) {
-                        tokens.colors.onAccent.copy(alpha = 0.8f)
-                    } else {
-                        tokens.colors.textMuted
-                    },
+                    color = if (isSelected) tokens.colors.accent else tokens.colors.textMuted,
+                )
+            }
+        }
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(tokens.colors.accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = tokens.colors.onAccent,
+                    modifier = Modifier.size(15.dp),
                 )
             }
         }

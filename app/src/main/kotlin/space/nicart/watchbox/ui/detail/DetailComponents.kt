@@ -1,18 +1,18 @@
 package space.nicart.watchbox.ui.detail
 
+import android.widget.Toast
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.LocalIndication
-import space.nicart.watchbox.core.ui.adaptiveFocus
-import space.nicart.watchbox.core.ui.rememberFocusInteraction
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +20,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,15 +30,19 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CheckCircleOutline
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -55,9 +58,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -65,40 +75,40 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.media3.common.util.UnstableApi
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.data.remote.ExternalRating
-import space.nicart.watchbox.data.remote.RatingSource
 import space.nicart.watchbox.data.remote.TomatoState
 import space.nicart.watchbox.data.remote.Trailer
-import space.nicart.watchbox.domain.Studio
-import space.nicart.watchbox.ui.extensions.ExtensionIcon
 import space.nicart.watchbox.domain.AnimeDetail
+import space.nicart.watchbox.domain.Studio
 import space.nicart.watchbox.ui.components.WbAsyncImage
 import space.nicart.watchbox.ui.components.WbBackButton
 import space.nicart.watchbox.ui.components.WbOverlayButtonSize
-import android.widget.Toast
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.ui.platform.LocalContext
 import space.nicart.watchbox.ui.components.openInBrowser
+import space.nicart.watchbox.ui.extensions.ExtensionIcon
 
 /**
- * Detail-screen building blocks.
- * Ported from NuvioMobile `features/details/components/`.
+ * Detail-screen building blocks — cinema-grade soft-rounded rectangle aesthetic.
  */
 
-/** Hero height: phone `width * 1.33` clamped 420..760dp (`DetailHero.kt:270-275`). */
-fun detailHeroHeight(maxWidth: Dp, isTablet: Boolean): Dp = if (isTablet) {
-    (maxWidth.value * 0.42f).dp.coerceIn(300.dp, 420.dp)
+/**
+ * Hero height: phones use portrait proportions (`width * 1.33`, clamped 420..760dp);
+ * unfolded foldables (>= 600dp) and tablets switch to balanced wide backdrop proportions.
+ */
+fun detailHeroHeight(maxWidth: Dp, isTablet: Boolean): Dp = if (isTablet || maxWidth >= 600.dp) {
+    (maxWidth.value * 0.48f).dp.coerceIn(340.dp, 460.dp)
 } else {
     (maxWidth.value * 1.33f).dp.coerceIn(420.dp, 760.dp)
 }
 
 /**
- * Hero: full-bleed backdrop with a 7-stop scrim, then the logo/title and genre
- * line bottom-centred inside it (`DetailHero.kt`).
+ * Stacked cinema hero for phones and unfolded medium screens: full-bleed parallax
+ * artwork/trailer, top & bottom vignettes, logo/title, and frosted genre tags.
  */
 @UnstableApi
 @Composable
@@ -109,12 +119,11 @@ fun DetailHero(
     isTablet: Boolean,
     contentMaxWidth: Dp,
     modifier: Modifier = Modifier,
-    /** Hero trailer, when one resolved and the setting allows it. */
     trailer: Trailer? = null,
-    /** Whether the trailer's audio is silenced; the toggle lives in the screen overlay. */
     trailerMuted: Boolean = true,
-    /** Reports the trailer's first rendered frame, which reveals the mute toggle. */
     onTrailerFirstFrame: () -> Unit = {},
+    hideLogoImage: Boolean = false,
+    onLogoPositioned: ((LayoutCoordinates) -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.wb
     val background = MaterialTheme.colorScheme.background
@@ -124,9 +133,6 @@ fun DetailHero(
         modifier = modifier
             .fillMaxWidth()
             .height(heroHeight)
-            // Required: the backdrop is parallaxed with translationY, which draws
-            // outside these bounds unless clipped, bleeding the image through the
-            // action row and metadata below.
             .clipToBounds(),
     ) {
         WbAsyncImage(
@@ -138,17 +144,10 @@ fun DetailHero(
                 .graphicsLayer {
                     scaleX = 1.08f
                     scaleY = 1.08f
-                    // Parallax at half scroll speed.
                     translationY = scrollOffset * 0.5f
                 },
         )
 
-        // Over the backdrop, under the scrim. Above the image so it can cover it once
-        // playing; below the scrim so the title and buttons stay legible against
-        // whatever the video happens to be showing.
-        //
-        // Parallaxed with the same transform as the backdrop, or the two would
-        // separate as the page scrolls.
         HeroTrailerLayer(
             trailer = trailer,
             enabled = true,
@@ -162,20 +161,35 @@ fun DetailHero(
             onFirstFrame = onTrailerFirstFrame,
         )
 
-        // 7-stop scrim, 320dp tall on phones (`DetailHero.kt:207-225`).
+        // Subtle top vignette protects status bar + Back/Mute buttons.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(110.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to background.copy(alpha = 0.68f),
+                        0.6f to background.copy(alpha = 0.24f),
+                        1.0f to Color.Transparent,
+                    ),
+                ),
+        )
+
+        // Deep 7-stop bottom fade scaled safely to heroHeight so foldables never clip/overflow.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(if (isTablet) 360.dp else 320.dp)
+                .height((heroHeight * 0.78f).coerceAtMost(if (isTablet) 360.dp else 320.dp))
                 .background(
                     Brush.verticalGradient(
                         0.00f to Color.Transparent,
-                        0.16f to background.copy(alpha = 0.04f),
-                        0.32f to background.copy(alpha = 0.14f),
-                        0.50f to background.copy(alpha = 0.34f),
-                        0.68f to background.copy(alpha = 0.62f),
-                        0.84f to background.copy(alpha = 0.84f),
+                        0.16f to background.copy(alpha = 0.06f),
+                        0.32f to background.copy(alpha = 0.18f),
+                        0.50f to background.copy(alpha = 0.42f),
+                        0.68f to background.copy(alpha = 0.70f),
+                        0.85f to background.copy(alpha = 0.90f),
                         1.00f to background,
                     ),
                 ),
@@ -186,29 +200,38 @@ fun DetailHero(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(horizontal = horizontalPadding)
-                .padding(bottom = 8.dp),
+                .padding(bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // TMDB title logo when we have one, else bold display text.
             if (detail.logoUrl != null) {
-                WbAsyncImage(
-                    url = detail.logoUrl,
-                    contentDescription = detail.title,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth(if (isTablet) 0.56f else 0.6f)
-                        .widthIn(max = contentMaxWidth)
-                        .height(if (isTablet) 72.dp else 80.dp),
-                )
+                val logoModifier = Modifier
+                    .fillMaxWidth(if (isTablet) 0.56f else 0.68f)
+                    .widthIn(max = contentMaxWidth)
+                    .height(if (isTablet) 76.dp else 84.dp)
+                    .onGloballyPositioned { onLogoPositioned?.invoke(it) }
+
+                if (hideLogoImage) {
+                    // Slot reserved for the shared morphing logo overlay so layout never shifts.
+                    Box(modifier = logoModifier)
+                } else {
+                    WbAsyncImage(
+                        url = detail.logoUrl,
+                        contentDescription = detail.title,
+                        contentScale = ContentScale.Fit,
+                        transparentPlaceholder = true,
+                        modifier = logoModifier,
+                    )
+                }
             } else {
                 Text(
                     text = detail.title,
                     style = if (isTablet) {
                         MaterialTheme.typography.displaySmall
                     } else {
-                        MaterialTheme.typography.displayLarge
+                        MaterialTheme.typography.headlineLarge
                     },
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.5).sp,
                     color = tokens.colors.textPrimary,
                     textAlign = TextAlign.Center,
                     maxLines = 3,
@@ -217,23 +240,39 @@ fun DetailHero(
                 )
             }
 
-            Spacer(Modifier.height(8.dp))
-
-            Text(
-                text = detail.genres.take(3).joinToString(" • "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.textMuted,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (detail.genres.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                val tagShape = RoundedCornerShape(7.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    detail.genres.take(4).forEach { genre ->
+                        Box(
+                            modifier = Modifier
+                                .clip(tagShape)
+                                .background(Color.Black.copy(alpha = 0.52f))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), tagShape)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = genre,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = tokens.colors.textPrimary.copy(alpha = 0.90f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 /**
- * Collapsed header that fades in once the hero scrolls away
- * (`DetailFloatingHeader.kt`). 56dp bar, back + centred logo + save toggle.
+ * Collapsed floating header that fades in smoothly with a vertical gradient fade once
+ * the hero scrolls away.
  */
 @Composable
 fun DetailFloatingHeader(
@@ -243,6 +282,7 @@ fun DetailFloatingHeader(
     onBack: () -> Unit,
     onToggleWatchlist: () -> Unit,
     modifier: Modifier = Modifier,
+    hideLogoImage: Boolean = false,
 ) {
     val tokens = MaterialTheme.wb
     val animated by animateFloatAsState(
@@ -256,58 +296,81 @@ fun DetailFloatingHeader(
 
     if (animated <= 0.01f) return
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .height(56.dp)
             .graphicsLayer {
                 alpha = animated
-                translationY = (1f - animated) * -20.dp.toPx()
+                translationY = (1f - animated) * -16.dp.toPx()
             }
-            .background(tokens.colors.background.copy(alpha = 0.92f * animated))
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        WbBackButton(onClick = onBack, size = WbOverlayButtonSize)
-
-        if (detail.logoUrl != null) {
-            WbAsyncImage(
-                url = detail.logoUrl,
-                contentDescription = detail.title,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .padding(horizontal = 12.dp),
+            .background(
+                Brush.verticalGradient(
+                    0.0f to tokens.colors.background.copy(alpha = 0.92f * animated),
+                    0.65f to tokens.colors.background.copy(alpha = 0.62f * animated),
+                    1.0f to Color.Transparent,
+                ),
             )
-        } else {
-            Text(
-                text = detail.title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = tokens.colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
+            .statusBarsPadding()
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 20.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            WbBackButton(
+                onClick = onBack,
+                size = WbOverlayButtonSize,
+                background = Color.Black.copy(alpha = 0.52f),
+            )
+
+            if (detail.logoUrl != null) {
+                if (hideLogoImage) {
+                    Spacer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .padding(horizontal = 12.dp),
+                    )
+                } else {
+                    WbAsyncImage(
+                        url = detail.logoUrl,
+                        contentDescription = detail.title,
+                        contentScale = ContentScale.Fit,
+                        transparentPlaceholder = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .padding(horizontal = 12.dp),
+                    )
+                }
+            } else {
+                Text(
+                    text = detail.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                )
+            }
+
+            DetailHeaderActionButton(
+                icon = if (inWatchlist) Icons.Filled.Check else Icons.Filled.Add,
+                active = inWatchlist,
+                onClick = onToggleWatchlist,
             )
         }
-
-        DetailCircleButton(
-            icon = if (inWatchlist) Icons.Filled.Check else Icons.Filled.Add,
-            active = inWatchlist,
-            onClick = onToggleWatchlist,
-        )
     }
 }
 
 /**
- * Action row: a white Play pill plus circular secondary actions that expand from
- * a "more" button (`DetailActionButtons.kt`). Button height 52dp on phones.
+ * Primary action bar: soft-rounded accent Play/Resume button paired with immediately
+ * accessible My List, Watched, optional Download, and optional Open-in-Browser tiles.
  */
 @Composable
 fun DetailActionButtons(
@@ -318,260 +381,180 @@ fun DetailActionButtons(
     onPlay: () -> Unit,
     onToggleWatched: () -> Unit,
     onToggleWatchlist: () -> Unit,
-    /** Opens the title on the source's site; null when it has none. */
     onOpenInBrowser: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     isTablet: Boolean = false,
-    /** True on a wide hero, where buttons size to their content. */
     compactButtons: Boolean = false,
-    /**
-     * Download control, for a title whose episode list is not shown.
-     *
-     * A film has exactly one episode - `isMovie` is derived from that - but the detail page hides
-     * the episode list for one, so the per-episode download button had nowhere to live and a film
-     * could not be downloaded at all. It sits beside Play here instead, which is where a film's
-     * only other action already is.
-     */
     downloadSlot: (@Composable () -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.wb
-    val buttonHeight = if (isTablet) 56.dp else 52.dp
-    var expanded by remember { mutableStateOf(false) }
+    val buttonHeight = if (isTablet) 52.dp else 48.dp
+    val buttonShape = RoundedCornerShape(12.dp)
     val playInteraction = rememberFocusInteraction()
-    val moreInteraction = rememberFocusInteraction()
 
-    val menuProgress by animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        label = "menuProgress",
-    )
-
-    // With no episodes there is nothing to play, so the pill is inert.
     if (!enabled) {
         Box(
             modifier = modifier
-                .widthIn(max = if (isTablet) 520.dp else 420.dp)
+                .widthIn(max = if (isTablet) 540.dp else 440.dp)
                 .fillMaxWidth()
                 .height(buttonHeight)
-                .clip(RoundedCornerShape(40.dp))
-                .background(tokens.colors.surfaceCard),
+                .clip(buttonShape)
+                .background(tokens.colors.surfaceCard)
+                .border(1.dp, tokens.colors.borderSubtle, buttonShape),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "No episodes",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 color = tokens.colors.textSecondary,
             )
         }
         return
     }
 
-    Box(
+    Row(
         modifier = modifier
-            // Content-sized on a wide hero: the stretched pill is a phone treatment,
-            // where the row owns the full width. Beside a title it reads as a stray
-            // banner rather than a button.
             .then(
                 if (compactButtons) {
-                    // wrapContentWidth, not an empty Modifier: the parent Box in
-                    // DetailScreen is fillMaxWidth, and without this the Row inherits
-                    // that constraint and the Play button stretches the whole screen.
                     Modifier.wrapContentWidth(Alignment.Start)
                 } else {
-                    Modifier.widthIn(max = if (isTablet) 520.dp else 420.dp).fillMaxWidth()
+                    Modifier
+                        .widthIn(max = if (isTablet) 540.dp else 460.dp)
+                        .fillMaxWidth()
                 },
             )
             .height(buttonHeight),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        // Primary accent Play/Resume button
+        Surface(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .then(if (compactButtons) Modifier else Modifier.fillMaxWidth()),
-            horizontalArrangement = Arrangement.Start,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // --- Play: white pill, dark label
-            // The outline is drawn in the background colour, inset inside the pill. The
-            // pill is filled with textPrimary, so an outline in white - or in the accent,
-            // which is white on the default Monochrome theme - is invisible on it.
-            Surface(
-                modifier = Modifier
-                    .then(
-                        if (compactButtons) {
-                            Modifier.widthIn(min = 200.dp)
-                        } else {
-                            Modifier.weight(1f)
-                        },
-                    )
-                    .height(buttonHeight)
-                    .adaptiveFocus(
-                        playInteraction,
-                        RoundedCornerShape(40.dp),
-                        scale = false,
-                        borderColor = tokens.colors.background,
-                    ),
-                shape = RoundedCornerShape(40.dp),
-                color = tokens.colors.textPrimary,
-                contentColor = tokens.colors.background,
-                interactionSource = playInteraction,
-                onClick = onPlay,
-            ) {
-                Row(
-                    // fillMaxHeight, not fillMaxSize, when content-sized: fillMaxSize
-                    // expands to the available width, which is what kept the button
-                    // stretched across the screen no matter what the wrappers said.
-                    modifier = if (compactButtons) {
-                        Modifier.fillMaxHeight().padding(horizontal = 28.dp)
+                .then(
+                    if (compactButtons) {
+                        Modifier.widthIn(min = 190.dp)
                     } else {
-                        Modifier.fillMaxSize()
+                        Modifier.weight(1f)
                     },
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(if (isTablet) 20.dp else 18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = playLabel,
-                        style = if (isTablet) {
-                            MaterialTheme.typography.titleMedium
-                        } else {
-                            MaterialTheme.typography.titleSmall
-                        },
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-
-            Spacer(Modifier.width(12.dp))
-
-            // --- secondary actions, width-animated so they slide out of the pill
-            SecondaryAction(
-                icon = if (watched) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircleOutline,
-                active = watched,
-                progress = menuProgress,
-                size = buttonHeight,
-                onClick = onToggleWatched,
-            )
-            Spacer(Modifier.width(12.dp * menuProgress))
-            SecondaryAction(
-                icon = if (inWatchlist) Icons.Filled.Check else Icons.Filled.Add,
-                active = inWatchlist,
-                progress = menuProgress,
-                size = buttonHeight,
-                onClick = onToggleWatchlist,
-            )
-
-            // Opens this title on the source's own site. Only when the source exposes an
-            // address - a non-HTTP source has no page, and a button that cannot act is
-            // worse than one that is absent.
-            if (onOpenInBrowser != null) {
-                Spacer(Modifier.width(12.dp * menuProgress))
-                SecondaryAction(
-                    icon = Icons.Rounded.Language,
-                    active = false,
-                    progress = menuProgress,
-                    size = buttonHeight,
-                    onClick = onOpenInBrowser,
+                )
+                .height(buttonHeight)
+                .adaptiveFocus(
+                    playInteraction,
+                    buttonShape,
+                    scale = false,
+                    borderColor = Color.White,
+                ),
+            shape = buttonShape,
+            color = tokens.colors.accent,
+            contentColor = tokens.colors.onAccent,
+            interactionSource = playInteraction,
+            onClick = onPlay,
+        ) {
+            Row(
+                modifier = if (compactButtons) {
+                    Modifier
+                        .fillMaxHeight()
+                        .padding(horizontal = 26.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(if (isTablet) 24.dp else 22.dp),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = playLabel,
+                    style = if (isTablet) {
+                        MaterialTheme.typography.titleMedium
+                    } else {
+                        MaterialTheme.typography.titleSmall
+                    },
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                 )
             }
+        }
 
-            Spacer(Modifier.width(12.dp * menuProgress))
+        // My List toggle — always one tap away
+        DetailIconActionTile(
+            icon = if (inWatchlist) Icons.Filled.Check else Icons.Filled.Add,
+            active = inWatchlist,
+            size = buttonHeight,
+            onClick = onToggleWatchlist,
+        )
 
-            // Between the secondary actions and the overflow, so it reads as an action on the
-            // title rather than as part of the menu.
-            if (downloadSlot != null) {
-                Spacer(Modifier.width(12.dp))
-                downloadSlot()
-            }
+        // Watched toggle — always one tap away
+        DetailIconActionTile(
+            icon = if (watched) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircleOutline,
+            active = watched,
+            size = buttonHeight,
+            onClick = onToggleWatched,
+        )
 
-            // --- more
-            Surface(
-                modifier = Modifier
-                    .size(buttonHeight)
-                    .adaptiveFocus(moreInteraction, CircleShape, scale = false),
-                interactionSource = moreInteraction,
-                shape = CircleShape,
-                color = if (expanded) {
-                    tokens.colors.textPrimary
-                } else {
-                    tokens.colors.surfaceCard.copy(alpha = 0.82f)
-                },
-                contentColor = if (expanded) tokens.colors.background else tokens.colors.textPrimary,
-                onClick = { expanded = !expanded },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreHoriz,
-                        contentDescription = "More",
-                        modifier = Modifier
-                            .size(24.dp)
-                            .graphicsLayer { rotationZ = 90f * menuProgress },
-                    )
-                }
-            }
+        // Movie download button (when applicable)
+        if (downloadSlot != null) {
+            downloadSlot()
+        }
+
+        // Open on source website (when HTTP URL is available)
+        if (onOpenInBrowser != null) {
+            DetailIconActionTile(
+                icon = Icons.Rounded.Language,
+                active = false,
+                size = buttonHeight,
+                onClick = onOpenInBrowser,
+            )
         }
     }
 }
 
 @Composable
-private fun SecondaryAction(
+private fun DetailIconActionTile(
     icon: ImageVector,
     active: Boolean,
-    progress: Float,
     size: Dp,
     onClick: () -> Unit,
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    Box(modifier = Modifier.width(size * progress)) {
-        if (progress > 0.01f) {
-            Surface(
-                modifier = Modifier
-                    .size(size)
-                    .adaptiveFocus(interaction, CircleShape, scale = false)
-                    .graphicsLayer {
-                        alpha = progress
-                        val s = 0.86f + 0.14f * progress
-                        scaleX = s
-                        scaleY = s
-                    },
-                shape = CircleShape,
-                color = if (active) tokens.colors.textPrimary else tokens.colors.surfaceCard,
-                contentColor = if (active) tokens.colors.background else tokens.colors.textPrimary,
-                interactionSource = interaction,
-                onClick = onClick,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(21.dp),
-                    )
-                }
-            }
-        }
-    }
-}
+    val tileShape = RoundedCornerShape(12.dp)
 
-@Composable
-private fun DetailCircleButton(
-    icon: ImageVector,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tokens = MaterialTheme.wb
-    val interaction = rememberFocusInteraction()
+    val bg by animateColorAsState(
+        targetValue = if (active) {
+            tokens.colors.accent.copy(alpha = 0.20f)
+        } else {
+            tokens.colors.surfaceCard.copy(alpha = 0.90f)
+        },
+        animationSpec = tween(160),
+        label = "detailActionBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (active) {
+            tokens.colors.accent.copy(alpha = 0.48f)
+        } else {
+            tokens.colors.borderSubtle
+        },
+        animationSpec = tween(160),
+        label = "detailActionBorder",
+    )
+    val tint by animateColorAsState(
+        targetValue = if (active) tokens.colors.accent else tokens.colors.textPrimary,
+        animationSpec = tween(160),
+        label = "detailActionTint",
+    )
+
     Box(
-        modifier = modifier
-            .size(40.dp)
-            .adaptiveFocus(interaction, CircleShape, scale = false)
-            .clip(CircleShape)
-            .background(if (active) tokens.colors.textPrimary else Color.Transparent)
+        modifier = Modifier
+            .size(size)
+            .adaptiveFocus(interaction, tileShape, scale = false)
+            .clip(tileShape)
+            .background(bg)
+            .border(1.dp, borderColor, tileShape)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -582,26 +565,59 @@ private fun DetailCircleButton(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (active) tokens.colors.background else tokens.colors.textPrimary,
-            modifier = Modifier.size(24.dp),
+            tint = tint,
+            modifier = Modifier.size(21.dp),
+        )
+    }
+}
+
+@Composable
+private fun DetailHeaderActionButton(
+    icon: ImageVector,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = rememberFocusInteraction()
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = modifier
+            .size(WbOverlayButtonSize)
+            .adaptiveFocus(interaction, shape, scale = false)
+            .clip(shape)
+            .background(
+                if (active) tokens.colors.accent else Color.Black.copy(alpha = 0.52f),
+            )
+            .border(
+                width = 1.dp,
+                color = if (active) tokens.colors.accent else Color.White.copy(alpha = 0.16f),
+                shape = shape,
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (active) tokens.colors.onAccent else tokens.colors.textPrimary,
+            modifier = Modifier.size(21.dp),
         )
     }
 }
 
 /**
- * Meta + synopsis (`DetailMetaInfo.kt`). Description clamps to 3 lines with a
- * show-more toggle; line height 22sp.
+ * Structured metadata strip, framed synopsis card, studio plates, 2-column fact tiles,
+ * and database link chips.
  */
 @Composable
 fun DetailMetaInfo(
     detail: AnimeDetail,
     modifier: Modifier = Modifier,
-    /**
-     * The owning extension's icon, shown beside its name.
-     *
-     * A Drawable rather than a URL: an extension's icon comes from its own APK through the
-     * package manager, so there is nothing to fetch.
-     */
     sourceIcon: android.graphics.drawable.Drawable? = null,
 ) {
     val tokens = MaterialTheme.wb
@@ -613,105 +629,111 @@ fun DetailMetaInfo(
             .animateContentSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // Quick-scan badge strip: source, TMDB rating, external ratings, year, episodes/type
+        FlowRow(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            detail.metaLine.takeIf { it.isNotBlank() }?.let { meta ->
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = tokens.colors.textPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+            if (detail.sourceName.isNotBlank()) {
+                val shape = RoundedCornerShape(8.dp)
+                Row(
+                    modifier = Modifier
+                        .clip(shape)
+                        .background(tokens.colors.surfaceCard)
+                        .border(1.dp, tokens.colors.borderSubtle, shape)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (sourceIcon != null) {
+                        ExtensionIcon(
+                            drawable = sourceIcon,
+                            iconUrl = null,
+                            modifier = Modifier
+                                .size(SOURCE_ICON_SIZE)
+                                .clip(RoundedCornerShape(5.dp)),
+                        )
+                    }
+                    Text(
+                        text = detail.sourceName,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tokens.colors.textPrimary,
+                    )
+                }
             }
 
             detail.rating.takeIf { it > 0.0 }?.let { rating ->
+                val shape = RoundedCornerShape(8.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    // Never shrink: squeezing this is what wrapped "8.8" onto
-                    // three lines.
-                    modifier = Modifier.width(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .width(IntrinsicSize.Max)
+                        .clip(shape)
+                        .background(tokens.colors.warning.copy(alpha = 0.14f))
+                        .border(1.dp, tokens.colors.warning.copy(alpha = 0.36f), shape)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
                 ) {
-                    // The label keeps TMDB's brand blue; the score is gold.
-                    //
-                    // Two colours on purpose: the label attributes the number to a source,
-                    // and TMDB's blue is how that source is recognised - recolouring it
-                    // would misattribute the score to the app. The number itself is gold,
-                    // which is what a rating means everywhere else here.
-                    Text(
-                        text = "TMDB",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TMDB_BLUE,
-                        fontWeight = FontWeight.Bold,
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = tokens.colors.warning,
+                        modifier = Modifier.size(13.dp),
                     )
                     Text(
                         text = "%.1f".format(rating),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = tokens.colors.warning,
                         maxLines = 1,
                         softWrap = false,
                     )
+                    Text(
+                        text = "TMDB",
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        color = TMDB_BLUE,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
-        }
 
-        if (detail.sourceName.isNotBlank() || detail.extras.ratings.isNotEmpty()) {
-            // The icon earns its place here: with several extensions installed the name
-            // alone is a word the user has to read and match, while the icon is the same
-            // mark they picked in the extension list.
-            //
-            // External scores share the row rather than taking one of their own: they are
-            // attribution, the same kind of thing as the source mark, and a row of their
-            // own would push the synopsis further down for two short numbers. The row
-            // wraps because three scores plus a source name overruns a narrow phone.
-            FlowRow(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (detail.sourceName.isNotBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        // Reuses the extension list's own icon composable, which caches the
-                        // drawable's rasterisation - adaptive-icon conversion is not free, and
-                        // this sits in a list that recomposes on scroll.
-                        if (sourceIcon != null) {
-                            ExtensionIcon(
-                                drawable = sourceIcon,
-                                iconUrl = null,
-                                modifier = Modifier
-                                    .size(SOURCE_ICON_SIZE)
-                                    .clip(RoundedCornerShape(5.dp)),
-                            )
-                        }
-
-                        Text(
-                            text = detail.sourceName,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = tokens.colors.textMuted,
-                        )
-                    }
-                }
-
-                detail.extras.ratings.forEach { rating ->
-                    ExternalRatingChip(rating)
-                }
+            detail.extras.ratings.forEach { rating ->
+                ExternalRatingChip(rating)
             }
+
+            detail.year?.takeIf { it.isNotBlank() }?.let { year ->
+                DetailMetaFactTag(
+                    label = year,
+                    icon = Icons.Rounded.CalendarMonth,
+                )
+            }
+
+            DetailMetaFactTag(
+                label = if (detail.isMovie) {
+                    stringResource(R.string.hero_type_movie)
+                } else {
+                    "${detail.episodes.size} eps"
+                },
+                icon = Icons.Rounded.Tv,
+            )
+
+            detail.metaLine
+                .split("·", "•")
+                .map { it.trim() }
+                .filter { part ->
+                    part.isNotBlank() &&
+                        part != detail.year &&
+                        !part.contains("episode", ignoreCase = true)
+                }
+                .take(2)
+                .forEach { part ->
+                    DetailMetaFactTag(label = part)
+                }
         }
 
-        // The source's own star rating, gold like every other rating here.
-        //
-        // Several sources lead their description with one, which the parser pulls out so it
-        // is not the opening sentence of the synopsis - it was pushing the real text out of
-        // the collapsed three lines and rendering in body grey.
         if (detail.sourceStarRating.isNotBlank()) {
             Text(
                 text = detail.sourceStarRating,
@@ -722,116 +744,206 @@ fun DetailMetaInfo(
             )
         }
 
+        // Framed Synopsis Card
         if (detail.description.isNotBlank()) {
-            Text(
-                text = detail.description,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    lineHeight = androidx.compose.ui.unit.TextUnit(
-                        22f,
-                        androidx.compose.ui.unit.TextUnitType.Sp,
+            val cardShape = RoundedCornerShape(14.dp)
+            var overflows by remember(detail.description) { mutableStateOf(false) }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(tokens.colors.surfaceCard)
+                    .border(1.dp, tokens.colors.borderSubtle, cardShape)
+                    .padding(14.dp)
+                    .animateContentSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "SYNOPSIS",
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    letterSpacing = 0.9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.colors.textMuted,
+                )
+                Text(
+                    text = detail.description,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        lineHeight = 22.sp,
                     ),
-                ),
-                color = tokens.colors.textSecondary,
-                maxLines = if (expanded) Int.MAX_VALUE else 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.animateContentSize(),
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (expanded) "Show less" else "Show more",
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.textMuted,
-                modifier = Modifier.clickable { expanded = !expanded },
-            )
+                    color = tokens.colors.textSecondary,
+                    maxLines = if (expanded) Int.MAX_VALUE else 4,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { layout ->
+                        if (!expanded) overflows = layout.hasVisualOverflow
+                    },
+                )
+                if (overflows || expanded) {
+                    Text(
+                        text = if (expanded) "Show less" else "Read more",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.colors.accent,
+                        modifier = Modifier.clickable { expanded = !expanded },
+                    )
+                }
+            }
         }
 
-        // Studio logos, when TMDB matched the title and has artwork for them.
         if (detail.studios.any { it.logoUrl != null }) {
-            Spacer(Modifier.height(4.dp))
-            StudioLogoRow(studios = detail.studios)
+            MobileStudioCredits(studios = detail.studios)
         }
 
-        // Facts the source packed into its description as markdown. Shown as labelled
-        // rows rather than left in the synopsis, where the markers rendered verbatim.
-        //
-        // Two columns, because these are short label/value pairs - a studio name, an air
-        // date - and one per full-width row left most of each line empty while pushing the
-        // episode list further down the page.
         if (detail.infoFields.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
             InfoFieldGrid(fields = detail.infoFields.take(MAX_INFO_FIELDS))
         }
 
-        // Tappable, because a database reference is only useful if it opens. These were
-        // previously flattened into the text, leaving "MAL | AniList | AniDB" visible but
-        // inert.
         if (detail.infoLinks.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
             InfoLinkRow(links = detail.infoLinks)
         }
     }
 }
 
-/**
- * Studio logos in a row, capped and scrollable.
- *
- * Only studios TMDB has a logo for are shown. A name-only fallback would mix text and
- * images in one row for no gain - the studio name, when it matters, is already in the
- * info fields below.
- *
- * Logos are white-on-transparent PNGs, so they need no tinting but do need a light
- * backing to stay visible on the dark surface.
- */
 @Composable
-private fun StudioLogoRow(studios: List<Studio>) {
+private fun DetailMetaFactTag(
+    label: String,
+    icon: ImageVector? = null,
+) {
     val tokens = MaterialTheme.wb
-
+    val shape = RoundedCornerShape(8.dp)
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .clip(shape)
+            .background(tokens.colors.surfaceCard)
+            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        studios.filter { it.logoUrl != null }
-            .take(MAX_STUDIO_LOGOS)
-            .forEach { studio ->
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(tokens.colors.textPrimary.copy(alpha = 0.90f))
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    WbAsyncImage(
-                        url = studio.logoUrl,
-                        contentDescription = studio.name,
-                        contentScale = ContentScale.Fit,
-                        // Over a light plate, so a filled placeholder would flash a
-                        // dark block on every load.
-                        transparentPlaceholder = true,
-                        modifier = Modifier.height(STUDIO_LOGO_HEIGHT),
-                    )
-                }
-            }
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tokens.colors.textMuted,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = tokens.colors.textSecondary,
+            maxLines = 1,
+        )
     }
 }
 
 /**
- * Info fields in two columns.
- *
- * Paired into rows rather than laid out with a grid: the list is a handful of items, and a
- * lazy grid inside an already-lazy column needs a fixed height, which would either clip the
- * values or leave a gap.
- *
- * An odd final item takes the left column and leaves the right empty, so labels stay aligned
- * down the page instead of the last one centring itself.
+ * Clean containerless studio credits strip for Mobile detail pages: subtle "STUDIOS"
+ * eyebrow label above naturally-proportioned monochrome logos separated by thin hairlines.
  */
 @Composable
+private fun MobileStudioCredits(
+    studios: List<Studio>,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    val validStudios = remember(studios) {
+        studios.filter { !it.logoUrl.isNullOrBlank() }.take(MAX_STUDIO_LOGOS)
+    }
+    if (validStudios.isEmpty()) return
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "STUDIOS",
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            letterSpacing = 0.9.sp,
+            fontWeight = FontWeight.Bold,
+            color = tokens.colors.textMuted,
+        )
+
+        StudioLogoRow(
+            studios = validStudios,
+            logoHeight = STUDIO_LOGO_HEIGHT,
+            showDividers = true,
+        )
+    }
+}
+
+@Composable
+internal fun StudioLogoRow(
+    studios: List<Studio>,
+    modifier: Modifier = Modifier,
+    logoHeight: Dp = STUDIO_LOGO_HEIGHT,
+    showDividers: Boolean = false,
+) {
+    val tokens = MaterialTheme.wb
+    val context = LocalContext.current
+    val tint = remember(tokens.colors.textPrimary) {
+        ColorFilter.tint(tokens.colors.textPrimary.copy(alpha = 0.88f))
+    }
+    val validStudios = remember(studios) {
+        studios.filter { !it.logoUrl.isNullOrBlank() }.take(MAX_STUDIO_LOGOS)
+    }
+    if (validStudios.isEmpty()) return
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(if (showDividers) 14.dp else 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+    ) {
+        validStudios.forEachIndexed { index, studio ->
+            if (showDividers && index > 0) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(logoHeight * 0.58f)
+                        .background(tokens.colors.borderSubtle),
+                )
+            }
+            val url = studio.logoUrl.orEmpty()
+            val request = remember(context, url) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .memoryCacheKey(url)
+                    .diskCacheKey(url)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .crossfade(200)
+                    .build()
+            }
+            // Rendered directly with ContentScale.Fit (no fillMaxSize Box wrapper) so each
+            // studio logo takes its true intrinsic aspect ratio with zero awkward gaps.
+            AsyncImage(
+                model = request,
+                contentDescription = studio.name,
+                contentScale = ContentScale.Fit,
+                colorFilter = tint,
+                modifier = Modifier
+                    .height(logoHeight)
+                    .widthIn(max = if (showDividers) 104.dp else 132.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun InfoFieldGrid(fields: List<Pair<String, String>>) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         fields.chunked(2).forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 row.forEach { (label, value) ->
                     InfoFieldRow(
@@ -840,25 +952,31 @@ private fun InfoFieldGrid(fields: List<Pair<String, String>>) {
                         modifier = Modifier.weight(1f),
                     )
                 }
-                // Keeps a lone item to the left half rather than letting it stretch.
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
 }
 
-/** One `Label  Value` row from a source's markdown metadata. */
 @Composable
 private fun InfoFieldRow(label: String, value: String, modifier: Modifier = Modifier) {
     val tokens = MaterialTheme.wb
+    val tileShape = RoundedCornerShape(10.dp)
 
-    // Label above value rather than beside it. At half width a side-by-side pair left the
-    // value two or three words per line; stacking gives it the whole column.
-    Column(modifier = modifier.padding(top = 6.dp)) {
+    Column(
+        modifier = modifier
+            .clip(tileShape)
+            .background(tokens.colors.surfaceCard)
+            .border(1.dp, tokens.colors.borderSubtle, tileShape)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            text = label.uppercase(),
+            fontSize = 9.5.sp,
+            lineHeight = 12.sp,
+            letterSpacing = 0.7.sp,
+            fontWeight = FontWeight.Bold,
             color = tokens.colors.textMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -866,23 +984,18 @@ private fun InfoFieldRow(label: String, value: String, modifier: Modifier = Modi
         Text(
             text = value,
             style = MaterialTheme.typography.labelLarge,
-            color = tokens.colors.textSecondary,
+            color = tokens.colors.textPrimary,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-/**
- * The source's own links as chips.
- *
- * Scrollable rather than wrapped: a title can list half a dozen databases, and a wrapping
- * row would push the episode list down the page for something most people never tap.
- */
 @Composable
 private fun InfoLinkRow(links: List<Pair<String, String>>) {
     val tokens = MaterialTheme.wb
     val context = LocalContext.current
+    val chipShape = RoundedCornerShape(9.dp)
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -891,8 +1004,9 @@ private fun InfoLinkRow(links: List<Pair<String, String>>) {
         links.take(MAX_INFO_LINKS).forEach { (label, url) ->
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(40.dp))
+                    .clip(chipShape)
                     .background(tokens.colors.surfaceCard)
+                    .border(1.dp, tokens.colors.borderSubtle, chipShape)
                     .clickable {
                         if (!context.openInBrowser(url)) {
                             Toast.makeText(
@@ -902,7 +1016,7 @@ private fun InfoLinkRow(links: List<Pair<String, String>>) {
                             ).show()
                         }
                     }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -915,7 +1029,8 @@ private fun InfoLinkRow(links: List<Pair<String, String>>) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = tokens.colors.textSecondary,
+                    fontWeight = FontWeight.Medium,
+                    color = tokens.colors.textPrimary,
                     maxLines = 1,
                 )
             }
@@ -923,65 +1038,35 @@ private fun InfoLinkRow(links: List<Pair<String, String>>) {
     }
 }
 
-/** Enough for the databases a title actually lists. */
 private const val MAX_INFO_LINKS = 6
-
-/** Matches the text beside it rather than the studio logos, which are larger. */
 private val SOURCE_ICON_SIZE = 18.dp
-
-/** Logos render small; taller would dominate the synopsis above them. */
-private val STUDIO_LOGO_HEIGHT = 18.dp
-
-/** Enough for the studios that matter without a scrolling wall of co-producers. */
+private val STUDIO_LOGO_HEIGHT = 24.dp
 private const val MAX_STUDIO_LOGOS = 5
-
-/** Sources can emit a long tail of labels; the useful ones come first. */
-private const val MAX_INFO_FIELDS = 5
-
-
-/** TMDB's brand blue, for the label that attributes a score to them. */
+private const val MAX_INFO_FIELDS = 6
 private val TMDB_BLUE = Color(0xFF01B4E4)
 
-/**
- * One external score: a mark for the publisher, then the figure.
- *
- * The publisher is shown as an icon rather than its name. Three names plus three
- * numbers plus a source row is a lot of text for one line on a phone, and the
- * icons carry the publisher's own colour, which is what actually distinguishes
- * them at a glance.
- *
- * Generic Material glyphs, deliberately, not the publishers' logos: those are
- * trademarks with their own usage terms, and bundling them in a released APK is a
- * licensing question rather than a design one. The colour does the attributing.
- *
- * The value keeps its units (`81%`, `8.8/10`, `67/100`) rather than being
- * normalised to one scale. A Tomatometer percentage and an IMDb mean out of ten
- * measure different things, and rendering both as a bare number would invite a
- * comparison that does not hold.
- */
 @Composable
 private fun ExternalRatingChip(rating: ExternalRating) {
     val tokens = MaterialTheme.wb
+    val shape = RoundedCornerShape(8.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        // Never shrink: the same reason the TMDB score above sets this - squeezing
-        // it wraps a three-character number onto three lines.
-        modifier = Modifier.width(IntrinsicSize.Max),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .width(IntrinsicSize.Max)
+            .clip(shape)
+            .background(tokens.colors.surfaceCard)
+            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
     ) {
-        // Drawn untinted: each mark carries its own colour, and the faded state is a
-        // greyed variant of the same artwork rather than a recolour applied here.
-        // Recolouring would misstate the score's state.
         Image(
             painter = painterResource(rating.state.tomatoDrawable()),
-            // Named, because the mark alone does not say which meter it is - and a
-            // screen reader cannot see the difference between a tomato and a bucket.
             contentDescription = rating.source.label,
             modifier = Modifier.size(RATING_ICON_SIZE),
         )
         Text(
             text = rating.display,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
             color = tokens.colors.warning,
             maxLines = 1,
@@ -990,17 +1075,6 @@ private fun ExternalRatingChip(rating: ExternalRating) {
     }
 }
 
-/**
- * Rotten Tomatoes' own mark for a score's state.
- *
- * Which state takes which mark follows their published definitions: at or above 60%
- * of favourable critic reviews is a tomato, below it a splat, an unpopulated score a
- * faded tomato, and Certified Fresh has its own badge. The audience meter takes a
- * full bucket above the same threshold and a tipped one below.
- *
- * Drawn untinted at the call sites - each mark carries its own colour, and the faded
- * state is a greyed variant of the same artwork rather than a recolour applied here.
- */
 @DrawableRes
 internal fun TomatoState.tomatoDrawable(): Int = when (this) {
     TomatoState.FRESH -> R.drawable.rt_fresh
@@ -1011,27 +1085,57 @@ internal fun TomatoState.tomatoDrawable(): Int = when (this) {
     TomatoState.NONE -> R.drawable.rt_none
 }
 
-/** Slightly larger than the text cap height, so the mark reads as an icon not a bullet. */
-private val RATING_ICON_SIZE = 16.dp
+private val RATING_ICON_SIZE = 15.dp
 
-/** Section title: 20sp SemiBold on phones (`DetailSection.kt`). */
+/** Section title with leading accent bar matching every revamped screen. */
 @Composable
 fun DetailSectionTitle(
     title: String,
     modifier: Modifier = Modifier,
     isTablet: Boolean = false,
+    badge: String? = null,
 ) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleLarge.copy(
-            fontSize = androidx.compose.ui.unit.TextUnit(
-                if (isTablet) 22f else 20f,
-                androidx.compose.ui.unit.TextUnitType.Sp,
-            ),
-            fontWeight = FontWeight.SemiBold,
-        ),
-        color = MaterialTheme.wb.colors.textPrimary,
-        modifier = modifier,
-    )
-}
+    val tokens = MaterialTheme.wb
+    val badgeShape = RoundedCornerShape(6.dp)
 
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.5.dp)
+                .height(if (isTablet) 20.dp else 18.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(tokens.colors.accent),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = if (isTablet) 22.sp else 19.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.2).sp,
+            ),
+            color = tokens.colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        badge?.takeIf { it.isNotBlank() }?.let { countText ->
+            Box(
+                modifier = Modifier
+                    .clip(badgeShape)
+                    .background(tokens.colors.surfaceCard)
+                    .border(1.dp, tokens.colors.borderSubtle, badgeShape)
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = countText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.colors.textMuted,
+                )
+            }
+        }
+    }
+}

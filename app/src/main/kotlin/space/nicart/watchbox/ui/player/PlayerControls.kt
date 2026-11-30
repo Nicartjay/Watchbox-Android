@@ -1,41 +1,41 @@
 package space.nicart.watchbox.ui.player
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
@@ -51,22 +51,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.LocalLayoutMetrics
 import space.nicart.watchbox.core.ui.adaptiveFocus
@@ -76,13 +77,9 @@ import space.nicart.watchbox.core.ui.wbType
 import space.nicart.watchbox.domain.formatTimecode
 
 /**
- * Player control overlay.
- *
- * Ported from NuvioMobile `features/player/PlayerControls.kt` +
- * `PlayerLayout.kt`. Phone metrics:
- *   horizontal padding 20dp, top scrim 160dp, bottom scrim 220dp,
- *   centre gap 56dp, slider bottom offset 16dp / touch height 22dp / scaleY 0.82,
- *   header icons 20dp in 36dp circles, play icon 34dp.
+ * Cinema player control overlay — soft-rounded frosted glass chrome, left-anchored Back
+ * with structured title & stream badges, tactile center transport tiles, accent timeline
+ * with remaining-time readout, and a scrollable floating bottom action dock.
  */
 data class PlayerMetrics(
     val horizontalPadding: Dp,
@@ -99,80 +96,31 @@ data class PlayerMetrics(
 
 fun playerMetricsFor(width: Dp): PlayerMetrics = when {
     width >= 1440.dp -> PlayerMetrics(
-        28.dp, 24.dp, 112.dp, 10.dp, 28.dp, 28.dp, 0.72f, 24.dp, 34.dp, 44.dp,
+        28.dp, 24.dp, 56.dp, 8.dp, 26.dp, 28.dp, 0.72f, 22.dp, 32.dp, 40.dp,
     )
 
     width >= 1024.dp -> PlayerMetrics(
-        24.dp, 20.dp, 88.dp, 10.dp, 24.dp, 26.dp, 0.74f, 22.dp, 32.dp, 42.dp,
+        24.dp, 20.dp, 44.dp, 8.dp, 22.dp, 26.dp, 0.74f, 21.dp, 30.dp, 38.dp,
     )
 
     width >= 768.dp -> PlayerMetrics(
-        20.dp, 16.dp, 72.dp, 10.dp, 20.dp, 24.dp, 0.78f, 20.dp, 30.dp, 38.dp,
+        20.dp, 16.dp, 34.dp, 8.dp, 18.dp, 24.dp, 0.78f, 20.dp, 28.dp, 34.dp,
     )
 
     else -> PlayerMetrics(
-        20.dp, 16.dp, 56.dp, 10.dp, 16.dp, 22.dp, 0.82f, 20.dp, 26.dp, 34.dp,
+        18.dp, 14.dp, 24.dp, 8.dp, 14.dp, 22.dp, 0.82f, 20.dp, 26.dp, 32.dp,
     )
 }
 
-/**
- * Which sheet is open, if any.
- *
- * The server and audio panels do not use an extension API for either - lib-14
- * exposes no host list and no audio-track selection. Both are derived from the
- * stream labels the source already returns, so they switch streams rather than
- * tracks. A lib 16 source's hosters arrive the same way, as the server part of
- * each label. See [StreamFacets].
- */
+/** Which side panel is open, if any. */
 enum class PlayerPanel {
     NONE,
-
-    /**
-     * Which server to play from.
-     *
-     * A source returns one flat list of streams that differ by server, resolution
-     * and audio track all at once - thirty-odd entries for a well-served film. The
-     * three are split into their own panels so each list is short enough to scan,
-     * which matters most on a remote. See [StreamFacets].
-     */
     SERVER,
     QUALITY,
-
-    /**
-     * Which audio track, where the server offers a choice.
-     *
-     * Not an ExoPlayer track selection: these are separate streams the source
-     * happens to label by language, so switching is a stream switch. Servers with
-     * one track label no audio at all, and the button is left out for them.
-     */
     DUB,
     SUBTITLES,
-
-    /**
-     * Subtitle appearance, opened from the subtitle panel.
-     *
-     * A panel rather than navigation to Settings: leaving the player tears down the
-     * surface and loses the position, and appearance is exactly the setting you want
-     * to adjust against the video you are watching.
-     */
     SUBTITLE_STYLE,
-
-    /**
-     * Online subtitle search, opened from the subtitle panel.
-     *
-     * Separate from [SUBTITLES] because it is a list of candidates to download rather than
-     * tracks to switch between: mixing fetchable results into the selectable ones would make
-     * it unclear which rows are already playing and which cost a download.
-     */
     SUBTITLE_SEARCH,
-
-    /**
-     * Subtitle timing correction, opened from the subtitle panel.
-     *
-     * Its own panel because it has to be used *while* watching: the two-tap measurement
-     * needs the video running to mark when a line appears and when it is spoken, so it
-     * cannot live in Settings.
-     */
     SUBTITLE_SYNC,
     SPEED,
     EPISODES,
@@ -190,7 +138,6 @@ fun PlayerControlsOverlay(
     onPlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onSeekBy: (Long) -> Unit,
-    /** Advances to the next episode. Null on the last one, and on a film. */
     onNextEpisode: (() -> Unit)? = null,
     onBack: () -> Unit,
     onToggleLock: () -> Unit,
@@ -199,52 +146,27 @@ fun PlayerControlsOverlay(
     isCasting: Boolean = false,
     castDeviceName: String? = null,
     onOpenCast: () -> Unit = {},
-    /**
-     * Hides the centre transport row.
-     *
-     * Set while a playback error is on screen: that message is centred too, so
-     * the play button and the seek arrows would sit on top of it. None of the
-     * three does anything useful for a stream that failed to load, so the row
-     * gives way rather than being rearranged around the message.
-     */
     hideTransport: Boolean = false,
-    /**
-     * Whether seeking is possible right now. False for a "no seek" stream played over the
-     * network; true for one played from its temp file, where the seek is clamped to what has
-     * downloaded.
-     */
     seekable: Boolean = state.selectedStream?.canSeek != false,
-    /** Temp-file download progress for a no-seek stream, 0-99; null otherwise. */
     downloadPercent: Int? = null,
-    /** Temp-file download fraction, 0..1; null when the stream is not a temp download. */
     downloadFraction: Float? = null,
-    /**
-     * Claims focus for the play button when the controls appear.
-     *
-     * Supplied by the caller because the controls are wrapped in an
-     * `AnimatedVisibility` that composes them afresh on every reveal, so the request
-     * has to be re-made from outside rather than once on first composition.
-     */
     playFocusRequester: FocusRequester? = null,
-    /** Reports the play button's focus, so the caller's retry can stop guessing. */
     onPlayFocusChanged: (Boolean) -> Unit = {},
-    /**
-     * How many audio tracks the stream carries, used only to decide whether the audio
-     * pill is worth showing.
-     */
     audioTrackCount: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
-        // --- scrims
+        // Soft cinematic vignettes keep controls razor-sharp over bright frames.
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(160.dp)
+                .height(170.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent),
+                        0.0f to Color.Black.copy(alpha = 0.80f),
+                        0.6f to Color.Black.copy(alpha = 0.36f),
+                        1.0f to Color.Transparent,
                     ),
                 ),
         )
@@ -252,10 +174,12 @@ fun PlayerControlsOverlay(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(220.dp)
+                .height(240.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)),
+                        0.0f to Color.Transparent,
+                        0.4f to Color.Black.copy(alpha = 0.38f),
+                        1.0f to Color.Black.copy(alpha = 0.86f),
                     ),
                 ),
         )
@@ -276,7 +200,7 @@ fun PlayerControlsOverlay(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = metrics.verticalPadding / 4),
+                    .padding(top = metrics.verticalPadding * 0.6f),
             )
 
             if (!hideTransport) {
@@ -329,38 +253,90 @@ private fun PlayerHeader(
     onOpenCast: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = MaterialTheme.wb
     val type = MaterialTheme.wbType
+    val tagShape = RoundedCornerShape(6.dp)
 
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
+        // Standard top-left Back tile
+        HeaderIconButton(
+            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+            size = metrics.headerIconSize,
+            onClick = onBack,
+        )
+
         Column(
-            modifier = Modifier.weight(1f, fill = false),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = state.title,
-                style = type.titleLg.copy(fontSize = type.titleSm.fontSize),
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            state.episodeLabel?.let {
-                Text(
-                    text = it,
-                    style = type.bodyMd,
-                    color = Color.White.copy(alpha = 0.9f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                state.episodeLabel?.takeIf { it.isNotBlank() }?.let { episode ->
+                    Text(
+                        text = episode,
+                        style = type.bodySm,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.86f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+
+                state.detail?.sourceName?.takeIf { it.isNotBlank() }?.let { source ->
+                    Box(
+                        modifier = Modifier
+                            .clip(tagShape)
+                            .background(Color.Black.copy(alpha = 0.50f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), tagShape)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = source,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.86f),
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                state.selectedStream?.facets?.quality?.takeIf { it.isNotBlank() }?.let { quality ->
+                    Box(
+                        modifier = Modifier
+                            .clip(tagShape)
+                            .background(tokens.colors.accent.copy(alpha = 0.22f))
+                            .border(1.dp, tokens.colors.accent.copy(alpha = 0.45f), tagShape)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = quality,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.colors.accent,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
-            // Inside the header's Column, so it is laid out with the title rather than floated
-            // over the screen. The overlay's centred block hides while the controls are up, so
-            // this is what keeps the receiver named during scrubbing - and being part of the
-            // normal layout, it cannot collide with anything.
+
             if (isCasting && !castDeviceName.isNullOrBlank()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -369,48 +345,28 @@ private fun PlayerHeader(
                     Icon(
                         imageVector = Icons.Filled.CastConnected,
                         contentDescription = null,
-                        tint = MaterialTheme.wb.colors.accent,
-                        modifier = Modifier.size(14.dp),
+                        tint = tokens.colors.accent,
+                        modifier = Modifier.size(13.dp),
                     )
                     Text(
                         text = stringResource(R.string.cast_now_casting, castDeviceName),
                         style = type.labelSm,
-                        color = MaterialTheme.wb.colors.accent,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tokens.colors.accent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-
-            state.detail?.sourceName?.let { server ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = server,
-                        style = type.labelSm,
-                        color = Color.White.copy(alpha = 0.7f),
-                    )
-                    state.selectedStream?.label?.let { quality ->
-                        Text(
-                            text = quality,
-                            style = type.labelSm,
-                            color = Color.White.copy(alpha = 0.7f),
-                        )
-                    }
-                }
-            }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CastButton(
                 isCasting = isCasting,
                 size = metrics.headerIconSize,
                 onClick = onOpenCast,
             )
-            // Lock is a touch-only affordance: it exists to stop a pocketed phone
-            // from scrubbing. A remote cannot generate stray input, and on TV the
-            // button is actively harmful -- D-pad RIGHT along the header lands on
-            // it, and once locked every key except unlock is swallowed
-            // (`PlayerKeys.kt:60`), so the user appears to be stuck.
+            // Touch-only lock button; omitted on TV where a D-pad can trap itself on lock.
             if (!LocalLayoutMetrics.current.isFocusDriven) {
                 HeaderIconButton(
                     icon = if (state.locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
@@ -418,17 +374,6 @@ private fun PlayerHeader(
                     onClick = onToggleLock,
                 )
             }
-            HeaderIconButton(
-                icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                size = metrics.headerIconSize,
-                onClick = {},
-                enabled = false,
-            )
-            HeaderIconButton(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                size = metrics.headerIconSize,
-                onClick = onBack,
-            )
         }
     }
 }
@@ -442,12 +387,15 @@ private fun HeaderIconButton(
 ) {
     if (!enabled) return
     val interaction = rememberFocusInteraction()
+    val shape = RoundedCornerShape(12.dp)
+
     Box(
         modifier = Modifier
-            .size(size + 16.dp)
-            .adaptiveFocus(interaction, CircleShape)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.35f))
+            .size(size + 18.dp)
+            .adaptiveFocus(interaction, shape, scale = false)
+            .clip(shape)
+            .background(Color.Black.copy(alpha = 0.52f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -471,14 +419,18 @@ private fun CenterControls(
     metrics: PlayerMetrics,
     onPlayPause: () -> Unit,
     onSeekBy: (Long) -> Unit,
-    /** False for a no-seek stream: the ±10 s buttons are left out rather than dead. */
     canSeek: Boolean = true,
-    /** Null on the last episode, and on a film, where there is nothing to advance to. */
     onNextEpisode: (() -> Unit)? = null,
     playFocusRequester: FocusRequester? = null,
     onPlayFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val tokens = MaterialTheme.wb
+    val playTileSize = metrics.playIconSize + 30.dp
+    val sideTileSize = metrics.sideIconSize + 24.dp
+    val playShape = RoundedCornerShape(18.dp)
+    val sideShape = RoundedCornerShape(14.dp)
+
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(metrics.centerGap),
@@ -489,94 +441,106 @@ private fun CenterControls(
         val forwardInteraction = rememberFocusInteraction()
         val nextInteraction = rememberFocusInteraction()
 
-        if (canSeek) Box(
-            modifier = Modifier
-                .adaptiveFocus(backInteraction, CircleShape)
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = backInteraction,
-                    indication = LocalIndication.current,
-                ) { onSeekBy(-10_000L) }
-                .padding(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Replay10,
-                contentDescription = "Back 10 seconds",
-                tint = Color.White,
-                modifier = Modifier.size(metrics.playIconSize),
-            )
+        if (canSeek) {
+            Box(
+                modifier = Modifier
+                    .size(sideTileSize)
+                    .adaptiveFocus(backInteraction, sideShape)
+                    .clip(sideShape)
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), sideShape)
+                    .clickable(
+                        interactionSource = backInteraction,
+                        indication = LocalIndication.current,
+                    ) { onSeekBy(-10_000L) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Replay10,
+                    contentDescription = "Back 10 seconds",
+                    tint = Color.White,
+                    modifier = Modifier.size(metrics.sideIconSize),
+                )
+            }
         }
 
+        // Primary accent Play / Pause cinema tile
         Box(
             modifier = Modifier
-                .clip(CircleShape)
-                .then(
-                    playFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier,
-                )
+                .size(playTileSize)
+                .then(playFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
                 .onFocusChanged { onPlayFocusChanged(it.isFocused) }
-                .adaptiveFocus(playInteraction, CircleShape)
+                .adaptiveFocus(playInteraction, playShape, borderColor = Color.White)
+                .clip(playShape)
+                .background(tokens.colors.accent.copy(alpha = 0.94f))
+                .border(1.dp, Color.White.copy(alpha = 0.24f), playShape)
                 .clickable(
                     interactionSource = playInteraction,
                     indication = LocalIndication.current,
                     enabled = !isBuffering,
                     onClick = onPlayPause,
-                )
-                .padding(13.dp),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             if (isBuffering) {
                 CircularProgressIndicator(
-                    color = Color.White,
+                    color = tokens.colors.onAccent,
                     strokeWidth = 3.dp,
-                    modifier = Modifier.size(metrics.playIconSize),
+                    modifier = Modifier.size(metrics.playIconSize * 0.82f),
                 )
             } else {
                 Icon(
-                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = Color.White,
+                    tint = tokens.colors.onAccent,
                     modifier = Modifier.size(metrics.playIconSize),
                 )
             }
         }
 
-        if (canSeek) Box(
-            modifier = Modifier
-                .adaptiveFocus(forwardInteraction, CircleShape)
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = forwardInteraction,
-                    indication = LocalIndication.current,
-                ) { onSeekBy(10_000L) }
-                .padding(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Forward10,
-                contentDescription = "Forward 10 seconds",
-                tint = Color.White,
-                modifier = Modifier.size(metrics.playIconSize),
-            )
+        if (canSeek) {
+            Box(
+                modifier = Modifier
+                    .size(sideTileSize)
+                    .adaptiveFocus(forwardInteraction, sideShape)
+                    .clip(sideShape)
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), sideShape)
+                    .clickable(
+                        interactionSource = forwardInteraction,
+                        indication = LocalIndication.current,
+                    ) { onSeekBy(10_000L) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Forward10,
+                    contentDescription = "Forward 10 seconds",
+                    tint = Color.White,
+                    modifier = Modifier.size(metrics.sideIconSize),
+                )
+            }
         }
 
-        // Last in the row, and absent rather than disabled on the final episode: a dead control
-        // on a remote is a focus stop that does nothing when pressed.
         if (onNextEpisode != null) {
             Box(
                 modifier = Modifier
-                    .adaptiveFocus(nextInteraction, CircleShape)
-                    .clip(CircleShape)
+                    .size(sideTileSize)
+                    .adaptiveFocus(nextInteraction, sideShape)
+                    .clip(sideShape)
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), sideShape)
                     .clickable(
                         interactionSource = nextInteraction,
                         indication = LocalIndication.current,
                         onClick = onNextEpisode,
-                    )
-                    .padding(10.dp),
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
                     contentDescription = "Next episode",
                     tint = Color.White,
-                    modifier = Modifier.size(metrics.playIconSize),
+                    modifier = Modifier.size(metrics.sideIconSize),
                 )
             }
         }
@@ -592,35 +556,58 @@ private fun ProgressControls(
     bufferedMs: Long,
     onSeek: (Long) -> Unit,
     seekable: Boolean = true,
-    /** 0-99 while a no-seek stream's temp file is downloading, otherwise null. */
     downloadPercent: Int? = null,
-    /** The same as a 0..1 fraction, for the bar; null when there is no temp download. */
     downloadFraction: Float? = null,
     onCycleAspect: () -> Unit,
     onOpenPanel: (PlayerPanel) -> Unit,
-    /** Audio tracks inside the stream; see [PlayerControlsOverlay]. */
     audioTrackCount: Int = 0,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = MaterialTheme.wb
     val isFocusDriven = LocalLayoutMetrics.current.isFocusDriven
     val sliderInteraction = rememberFocusInteraction()
     val timelineSeek = remember(state.episode?.url, state.selectedStream?.url, seekable) {
         TimelineKeySeek()
     }
-    // A download fraction wins when there is one: it is known before the duration is, which an
-    // MKV with its index at the end does not report until that end has been read.
     val bufferedFraction = when {
         downloadFraction != null -> downloadFraction
         durationMs > 0 && bufferedMs > positionMs -> (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f)
         else -> 0f
     }
+    val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
 
     Column(modifier = modifier) {
-        // Skip segments marked on the timeline, drawn behind the slider.
-        //
-        // A Box rather than a custom slider: Material3's Slider has no marker API, and replacing
-        // it would mean reimplementing its focus handling, D-pad keys and touch semantics - all of
-        // which took work to get right. Drawing underneath keeps the slider exactly as it is.
+        // Timecode bar above scrubber: current position on left, remaining & total on right.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .padding(bottom = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TimeBadge(text = formatTimecode(positionMs), emphasize = true)
+
+            downloadPercent?.let {
+                TimeBadge(text = "Downloaded $it%", accent = true)
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (durationMs > 0L) {
+                    Text(
+                        text = "-${formatTimecode(remainingMs)}",
+                        style = MaterialTheme.wbType.labelSm,
+                        color = Color.White.copy(alpha = 0.65f),
+                    )
+                }
+                TimeBadge(text = formatTimecode(durationMs))
+            }
+        }
+
+        // Timeline scrubber with skip-segment markers and buffered progress band.
         Box(modifier = Modifier.fillMaxWidth()) {
             SkipSegmentMarkers(
                 intervals = state.skipIntervals,
@@ -628,80 +615,64 @@ private fun ProgressControls(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(metrics.sliderTouchHeight)
-                    // Matches the slider's own inset so a marker lines up with the position the
-                    // thumb reports. Material's slider reserves half a thumb at each end.
                     .padding(horizontal = SLIDER_THUMB_INSET),
             )
 
-        Slider(
-            // A no-seek stream shows progress but cannot be dragged or D-pad driven.
-            enabled = seekable,
-            value = if (durationMs > 0) {
-                (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-            } else {
-                0f
-            },
-            onValueChange = { fraction ->
-                if (durationMs > 0) onSeek((fraction * durationMs).toLong())
-            },
-            interactionSource = sliderInteraction,
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                // Fainter, so the buffered stretch drawn over it reads as a distinct band.
-                inactiveTrackColor = Color.White.copy(alpha = 0.20f),
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(metrics.sliderTouchHeight)
-                // Focusable and D-pad driven on a remote. Material3's Slider is built for a
-                // pointer: it is not focusable and ignores key events, so on a television the
-                // timeline could be seen but never moved - the only way to reach a position was
-                // the ±10s buttons, ten seconds at a time.
-                //
-                // Left/Right are consumed here rather than mapped in mapPlayerKey because they
-                // must only seek while this row holds focus; consumed globally they would stop
-                // focus ever moving between the buttons, which is the bug the key mapping was
-                // rewritten to fix.
-                .then(
-                    if (isFocusDriven) {
-                        Modifier
-                            .adaptiveFocus(sliderInteraction, RoundedCornerShape(4.dp), scale = false)
-                            .onFocusChanged { if (!it.isFocused) timelineSeek.reset() }
-                            .focusable(
-                                enabled = seekable && durationMs > 0L,
-                                interactionSource = sliderInteraction,
-                            )
-                            .onPreviewKeyEvent { event ->
-                                val native = event.nativeKeyEvent
-                                if (event.type == KeyEventType.KeyUp) {
-                                    timelineSeek.keyUp(native.keyCode)
-                                    return@onPreviewKeyEvent false
+            Slider(
+                enabled = seekable,
+                value = if (durationMs > 0) {
+                    (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                } else {
+                    0f
+                },
+                onValueChange = { fraction ->
+                    if (durationMs > 0) onSeek((fraction * durationMs).toLong())
+                },
+                interactionSource = sliderInteraction,
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = tokens.colors.accent,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.22f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(metrics.sliderTouchHeight)
+                    .then(
+                        if (isFocusDriven) {
+                            Modifier
+                                .adaptiveFocus(sliderInteraction, RoundedCornerShape(6.dp), scale = false)
+                                .onFocusChanged { if (!it.isFocused) timelineSeek.reset() }
+                                .focusable(
+                                    enabled = seekable && durationMs > 0L,
+                                    interactionSource = sliderInteraction,
+                                )
+                                .onPreviewKeyEvent { event ->
+                                    val native = event.nativeKeyEvent
+                                    if (event.type == KeyEventType.KeyUp) {
+                                        timelineSeek.keyUp(native.keyCode)
+                                        return@onPreviewKeyEvent false
+                                    }
+                                    if (event.type != KeyEventType.KeyDown) {
+                                        return@onPreviewKeyEvent false
+                                    }
+                                    if (!seekable) return@onPreviewKeyEvent false
+                                    val target = timelineSeek.keyDown(
+                                        keyCode = native.keyCode,
+                                        repeatCount = native.repeatCount,
+                                        eventTimeMs = native.eventTime,
+                                        positionMs = positionMs,
+                                        durationMs = durationMs,
+                                    ) ?: return@onPreviewKeyEvent false
+                                    onSeek(target)
+                                    true
                                 }
-                                if (event.type != KeyEventType.KeyDown) {
-                                    return@onPreviewKeyEvent false
-                                }
-                                if (!seekable) return@onPreviewKeyEvent false
-                                val target = timelineSeek.keyDown(
-                                    keyCode = native.keyCode,
-                                    repeatCount = native.repeatCount,
-                                    eventTimeMs = native.eventTime,
-                                    positionMs = positionMs,
-                                    durationMs = durationMs,
-                                ) ?: return@onPreviewKeyEvent false
-                                onSeek(target)
-                                true
-                            }
-                    } else {
-                        Modifier
-                    },
-                )
-                .graphicsLayer { scaleY = metrics.sliderScaleY },
-        )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .graphicsLayer { scaleY = metrics.sliderScaleY },
+            )
 
-            // How much is buffered - for a no-seek stream, how much of its temp file has
-            // downloaded, which is exactly how far it can be sought. Drawn after the slider so
-            // its opaque track does not cover it; translucent, so the playhead still shows.
             if (bufferedFraction > 0f) {
                 Box(
                     modifier = Modifier
@@ -720,75 +691,49 @@ private fun ProgressControls(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            TimePill(formatTimecode(positionMs))
-            // A no-seek stream's temp download, so it is clear how far ahead can be reached.
-            downloadPercent?.let { TimePill("Downloaded $it%") }
-            TimePill(formatTimecode(durationMs))
-        }
+        Spacer(Modifier.height(10.dp))
 
+        // Floating soft-rounded bottom action dock
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
         ) {
+            val dockShape = RoundedCornerShape(14.dp)
             Surface(
-                color = Color.Black.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(24.dp),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    Color.White.copy(alpha = 0.2f),
-                ),
+                color = Color.Black.copy(alpha = 0.64f),
+                shape = dockShape,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 5.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    ActionPill(
+                    ActionTile(
                         icon = Icons.Rounded.AspectRatio,
                         label = state.aspectMode.label,
                         onClick = onCycleAspect,
                     )
-                    ActionPill(
+                    ActionTile(
                         icon = Icons.Rounded.Speed,
                         label = "${state.speed.formatSpeed()}x",
                         onClick = { onOpenPanel(PlayerPanel.SPEED) },
+                        accented = state.speed != 1f,
                     )
-                    // Server, quality and audio, split out of what used to be a
-                    // single pill showing the whole stream label. That label runs to
-                    // "Art/4k-Hub · 2160p · BluRay · HEVC · 66.39 GB · MKV", which
-                    // neither fits the row nor says which part is selectable.
-                    //
-                    // Each pill appears only when there is a choice to make: one
-                    // server means no server pill, and audio needs either several
-                    // labelled streams or several tracks in the file. A dual-audio
-                    // MKV from a source offering one stream is the second case, and
-                    // counting dubs alone left its tracks unreachable.
+
                     val facets = state.selectedStream?.facets
                     val servers = state.streams.serverOptions()
                     val pendingVerificationCount = state.verificationServers.count { v ->
                         servers.none { it == v.server || it.startsWith("${v.server}/") }
                     }
                     val totalServers = servers.size + pendingVerificationCount
-                    // Counted as rows, not as distinct resolutions: a server
-                    // offering several releases at one height has a row for each,
-                    // and hiding the pill because they agree on the number left
-                    // all but the first unreachable.
                     val qualities = state.streams.qualityChoices(facets?.server, facets?.dub)
                     val dubs = state.streams.dubOptions(facets?.server)
 
-                    // Shown while a progressive source is still reporting backends, so a
-                    // server list that is about to grow does not look complete. The pill is
-                    // offered even for a single server in that case: a second one may be
-                    // seconds away, and hiding the way in until it arrives means the control
-                    // appears from nowhere mid-playback.
                     if (totalServers > 1 || (state.isLoadingMoreStreams && totalServers > 0)) {
-                        ActionPill(
+                        ActionTile(
                             icon = Icons.Rounded.Dns,
                             label = facets?.server ?: stringResource(R.string.player_server),
                             onClick = { onOpenPanel(PlayerPanel.SERVER) },
@@ -796,26 +741,23 @@ private fun ProgressControls(
                         )
                     }
                     if (qualities.size > 1) {
-                        ActionPill(
+                        ActionTile(
                             icon = Icons.Rounded.HighQuality,
                             label = facets?.quality ?: stringResource(R.string.player_quality),
                             onClick = { onOpenPanel(PlayerPanel.QUALITY) },
                         )
                     }
                     if (dubs.size > 1 || audioTrackCount > 1) {
-                        ActionPill(
+                        ActionTile(
                             icon = Icons.Rounded.Translate,
                             label = facets?.dub ?: stringResource(R.string.player_dub),
                             onClick = { onOpenPanel(PlayerPanel.DUB) },
                         )
                     }
-                    // Nothing above could be split into axes - a single unlabelled
-                    // stream set, or labels this could not read - but there is still
-                    // more than one to choose from, so the flat list stays reachable.
                     if (servers.size <= 1 && qualities.size <= 1 && dubs.size <= 1 &&
                         state.streams.size > 1
                     ) {
-                        ActionPill(
+                        ActionTile(
                             icon = Icons.Rounded.HighQuality,
                             label = facets?.quality
                                 ?: facets?.server
@@ -823,19 +765,14 @@ private fun ProgressControls(
                             onClick = { onOpenPanel(PlayerPanel.QUALITY) },
                         )
                     }
-                    // Always shown, even with no tracks. The panel is now also the way to
-                    // search online, and a source supplying none is precisely when that is
-                    // wanted - hiding the pill made it unreachable in that exact case.
-                    ActionPill(
+                    ActionTile(
                         icon = Icons.Rounded.ClosedCaption,
                         label = stringResource(R.string.player_subtitles),
                         onClick = { onOpenPanel(PlayerPanel.SUBTITLES) },
-                        // Amber while a timing correction is set, so it is visible from the
-                        // controls rather than only from inside the sub-panel that holds it.
                         highlighted = state.subtitleOffsetMs != 0L,
                     )
                     if (state.episodes.size > 1) {
-                        ActionPill(
+                        ActionTile(
                             icon = Icons.Filled.VideoLibrary,
                             label = stringResource(R.string.player_episodes),
                             onClick = { onOpenPanel(PlayerPanel.EPISODES) },
@@ -847,103 +784,111 @@ private fun ProgressControls(
     }
 }
 
-/** `Black@50%` pill with a 1dp `White@20%` border (`PlayerControls.kt:686-707`). */
 @Composable
-private fun TimePill(text: String) {
-    val type = MaterialTheme.wbType
+private fun TimeBadge(
+    text: String,
+    emphasize: Boolean = false,
+    accent: Boolean = false,
+) {
+    val tokens = MaterialTheme.wb
+    val shape = RoundedCornerShape(7.dp)
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.5f))
-            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .clip(shape)
+            .background(
+                if (accent) tokens.colors.accent.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.50f),
+            )
+            .border(
+                width = 1.dp,
+                color = if (accent) tokens.colors.accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.14f),
+                shape = shape,
+            )
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = text,
-            style = type.labelSm,
-            color = Color.White,
+            style = MaterialTheme.wbType.labelSm,
+            fontWeight = if (emphasize || accent) FontWeight.Bold else FontWeight.Medium,
+            color = if (accent) tokens.colors.accent else Color.White,
         )
     }
 }
 
 @Composable
-private fun ActionPill(
+private fun ActionTile(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
-    /**
-     * Marks the pill as carrying a non-default setting.
-     *
-     * Amber, matching every other measurement in the app. Without it a correction set deep
-     * in a sub-panel is invisible from the controls, and the only way to find out whether
-     * one is active is to go looking for it.
-     */
     highlighted: Boolean = false,
-    /**
-     * Replaces the icon with a spinner while more options are still arriving.
-     *
-     * The label is left alone: it names the current choice, which is already valid, and
-     * swapping it for "Loading" would suggest nothing is selected.
-     */
+    accented: Boolean = false,
     loading: Boolean = false,
 ) {
+    val tokens = MaterialTheme.wb
     val type = MaterialTheme.wbType
     val interaction = rememberFocusInteraction()
+    val tileShape = RoundedCornerShape(10.dp)
+
+    val tint = when {
+        highlighted -> tokens.colors.warning
+        accented -> tokens.colors.accent
+        else -> Color.White
+    }
+
     Row(
         modifier = Modifier
-            // Before clip: clipping first would cut the outline off at the pill's edge,
-            // leaving the pill focusable but with nothing to show it.
-            //
-            // No scale: these sit in a fixed-width pill row, so growing one shifts
-            // its neighbours sideways.
-            .adaptiveFocus(interaction, RoundedCornerShape(22.dp), scale = false)
-            .clip(RoundedCornerShape(22.dp))
+            .adaptiveFocus(interaction, tileShape, scale = false)
+            .clip(tileShape)
+            .background(
+                when {
+                    highlighted -> tokens.colors.warning.copy(alpha = 0.14f)
+                    accented -> tokens.colors.accent.copy(alpha = 0.14f)
+                    else -> Color.Transparent
+                },
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val tint = if (highlighted) MaterialTheme.wb.colors.warning else Color.White
-
         if (loading) {
-            // Same footprint as the icon it replaces, so the pill does not resize and shift
-            // its neighbours each time a backend reports in.
             CircularProgressIndicator(
                 color = tint,
                 strokeWidth = 2.dp,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(17.dp),
             )
         } else {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = tint,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(17.dp),
             )
         }
         Text(
             text = label,
             style = type.labelSm,
+            fontWeight = FontWeight.SemiBold,
             color = tint,
             maxLines = 1,
         )
     }
 }
 
-/**
- * Locked overlay (`PlayerControls.kt:587-683`): 78dp circle with a 34dp lock and
- * a "Tap to unlock" caption.
- */
+/** Soft-rounded frosted unlock overlay when touch controls are locked. */
 @Composable
 fun LockedPlayerOverlay(
     onUnlock: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = MaterialTheme.wb
     val type = MaterialTheme.wbType
+    val tileShape = RoundedCornerShape(18.dp)
+    val badgeShape = RoundedCornerShape(8.dp)
+
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -960,30 +905,39 @@ fun LockedPlayerOverlay(
         Column(
             modifier = Modifier.align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(78.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.52f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                    .size(72.dp)
+                    .clip(tileShape)
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .border(1.dp, tokens.colors.accent.copy(alpha = 0.45f), tileShape)
                     .clickable(onClick = onUnlock),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Filled.Lock,
                     contentDescription = "Unlock",
-                    tint = Color.White,
-                    modifier = Modifier.size(34.dp),
+                    tint = tokens.colors.accent,
+                    modifier = Modifier.size(30.dp),
                 )
             }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = stringResource(R.string.player_locked),
-                style = type.bodyMd,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = 0.92f),
-            )
+
+            Box(
+                modifier = Modifier
+                    .clip(badgeShape)
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), badgeShape)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.player_locked),
+                    style = type.bodySm,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+            }
         }
     }
 }
@@ -991,11 +945,4 @@ fun LockedPlayerOverlay(
 private fun Float.formatSpeed(): String =
     if (this == this.toInt().toFloat()) this.toInt().toString() else "%.2f".format(this).trimEnd('0').trimEnd('.')
 
-/**
- * Horizontal inset matching Material's slider.
- *
- * The slider reserves half a thumb at each end so the thumb stays on screen at 0% and 100%, which
- * means its usable track is narrower than its bounds. The markers have to use the same inset or a
- * band drifts from the position the thumb reports for it - most visibly at the very start and end.
- */
 private val SLIDER_THUMB_INSET = 10.dp

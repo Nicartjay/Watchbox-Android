@@ -177,8 +177,14 @@ fun TvApp(container: AppContainer, modifier: Modifier = Modifier) {
                 key = "tv-artwork-browse-${route.sourceId}",
                 factory = TvArtworkViewModel.factory(container.repository),
             )
+            val sourceIcon = remember(route.sourceId) {
+                container.extensionManager.installed.value
+                    .firstOrNull { ext -> ext.sources.any { it.id == route.sourceId } }
+                    ?.icon
+            }
             TvSourceBrowseScreen(
                 sourceName = route.sourceName,
+                sourceIcon = sourceIcon,
                 viewModel = viewModel,
                 artworkViewModel = artwork,
                 supportsLatest = container.extensionManager
@@ -346,9 +352,17 @@ private fun TvTabContent(
 
         AppTab.BROWSE, AppTab.SHORT_REELS -> {
             val collection = tab.extensionCollection()
+            val context = LocalContext.current
             val viewModel: SourceListViewModel = viewModel(
                 key = "sources-$collection",
-                factory = SourceListViewModel.factory(container.extensionManager, collection),
+                factory = SourceListViewModel.factory(
+                    extensions = container.extensionManager,
+                    repository = container.repository,
+                    collection = collection,
+                    previewCacheDir = context.cacheDir.resolve(
+                        space.nicart.watchbox.core.system.AppCacheManager.SOURCE_PREVIEWS_DIR,
+                    ),
+                ),
             )
             val updateCounts by container.extensionManager.updateCounts
                 .collectAsStateWithLifecycle()
@@ -400,10 +414,22 @@ private fun TvTabContent(
                     container.updateInstaller,
                     container.downloadController,
                     container.downloadStorage,
+                    container.cacheManager,
+                    container.extensionManager,
                     space.nicart.watchbox.BuildConfig.VERSION_NAME,
                 ),
             )
-            SettingsScreen(viewModel = viewModel)
+            SettingsScreen(
+                viewModel = viewModel,
+                onOpenExtensions = { collection ->
+                    navController.navigate(Routes.Extensions(collection))
+                },
+                onOpenExtensionSettings = { extension ->
+                    navController.navigate(
+                        Routes.SourceSettings(extension.pkgName, extension.name),
+                    )
+                },
+            )
         }
     }
 }

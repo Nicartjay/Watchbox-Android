@@ -38,6 +38,7 @@ class NetworkHelper(context: Context) {
     }.getOrDefault(DEFAULT_USER_AGENT)
 
     val client: OkHttpClient by lazy {
+        clientInitialized = true
         OkHttpClient.Builder()
             .cookieJar(cookieJar)
             .cache(Cache(cacheDir, CACHE_SIZE))
@@ -73,6 +74,20 @@ class NetworkHelper(context: Context) {
     val cloudflareClient: OkHttpClient get() = client
 
     fun defaultUserAgentProvider(): String = userAgent
+
+    /** Evicts cached HTTP responses from OkHttp's network cache directory. */
+    fun clearNetworkCache() {
+        runCatching {
+            if (clientInitialized) {
+                client.cache?.evictAll()
+            } else if (cacheDir.exists()) {
+                cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+        }
+    }
+
+    @Volatile
+    private var clientInitialized = false
 
     private companion object {
         const val CACHE_SIZE = 5L * 1024 * 1024

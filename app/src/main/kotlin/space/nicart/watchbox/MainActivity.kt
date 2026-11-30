@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
 
             WatchBoxTheme(
                 appTheme = settings.theme,
+                customPalette = settings.activeCustomPalette,
                 uiScale = settings.uiScale,
                 posterScale = settings.posterScale,
             ) {

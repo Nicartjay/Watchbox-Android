@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -438,21 +437,22 @@ fun SubtitleColorRow(
     val tokens = MaterialTheme.wb
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val swatchShape = RoundedCornerShape(9.dp)
         SUBTITLE_TEXT_COLORS.forEach { (_, color) ->
             val isSelected = color == selected
             Box(
                 modifier = Modifier
                     .size(32.dp)
-                    .clip(CircleShape)
+                    .clip(swatchShape)
                     .background(Color(color))
                     .border(
-                        width = if (isSelected) 3.dp else 1.dp,
+                        width = if (isSelected) 2.5.dp else 1.dp,
                         color = if (isSelected) {
                             tokens.colors.accent
                         } else {
                             tokens.colors.borderSubtle
                         },
-                        shape = CircleShape,
+                        shape = swatchShape,
                     )
                     .clickable { onSelect(color) },
             )

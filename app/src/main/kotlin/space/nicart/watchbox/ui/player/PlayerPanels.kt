@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -215,7 +216,7 @@ internal fun PlayerPanels(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.34f))
+                .background(Color.Black.copy(alpha = 0.52f))
                 .clickable(onClick = onDismiss),
         )
     }
@@ -529,22 +530,21 @@ private fun PlayerPanelSurface(
     content: @Composable () -> Unit,
 ) {
     val tokens = MaterialTheme.wb
+    val drawerShape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
     Box(
         modifier = Modifier
-            .width(420.dp)
+            .widthIn(max = 400.dp)
+            .fillMaxWidth(0.88f)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+            .clip(drawerShape)
             .background(tokens.colors.surfaceElevated)
-            // Keeps D-pad focus inside the panel. The controls behind it are still laid
-            // out and focusable, and a remote has no pointer to dismiss with, so focus
-            // escaping the panel would leave no way back into it. Back closes it.
+            .border(1.dp, tokens.colors.borderSubtle, drawerShape)
+            // Keeps D-pad focus inside the panel.
             .focusRequester(panelFocus)
-            // hasFocus rather than isFocused: focus lands on a row inside the group, not on
-            // the group itself, so isFocused would report false the whole time.
             .onFocusChanged { onFocusPresent(it.hasFocus) }
             .focusProperties { exit = { FocusRequester.Cancel } }
             .focusGroup()
-            .padding(24.dp),
+            .padding(22.dp),
     ) {
         content()
     }
@@ -782,53 +782,64 @@ private fun PanelList(
 ) {
     val tokens = MaterialTheme.wb
 
-    // Honours the caller's modifier. It used to hardcode fillMaxSize and drop the parameter,
-    // which made the subtitle panel's list take the whole drawer and push the action rows
-    // beneath it off-screen - "Subtitle appearance" was unreachable whenever a track existed.
     Column(modifier = modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            color = tokens.colors.textPrimary,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(tokens.colors.accent),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = tokens.colors.textPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        }
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                // fill = false so a short list takes only the height it needs and leaves room
-                // for whatever the caller puts below it. A plain weight(1f) claims the entire
-                // share even when there is one entry, which is what hid the action rows.
                 .weight(1f, fill = false)
-                .padding(top = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(top = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             itemsIndexed(entries) { index, label ->
                 val selected = index == selectedIndex
                 val interaction = rememberFocusInteraction()
+                val rowShape = RoundedCornerShape(12.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .adaptiveFocus(interaction, RoundedCornerShape(12.dp), scale = false)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) tokens.colors.accent else Color.Transparent)
+                        .adaptiveFocus(interaction, rowShape, scale = false)
+                        .clip(rowShape)
+                        .background(
+                            if (selected) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard,
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) tokens.colors.accent.copy(alpha = 0.48f) else tokens.colors.borderSubtle,
+                            shape = rowShape,
+                        )
                         .clickable(
                             interactionSource = interaction,
                             indication = LocalIndication.current,
                         ) { onSelect(index) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 13.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (selected) {
-                                tokens.colors.onAccent
-                            } else {
-                                tokens.colors.textPrimary
-                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = tokens.colors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -837,7 +848,7 @@ private fun PanelList(
                                 text = note,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (selected) {
-                                    tokens.colors.onAccent
+                                    tokens.colors.accent
                                 } else {
                                     secondaryColors.getOrNull(index) ?: tokens.colors.textMuted
                                 },
@@ -847,12 +858,20 @@ private fun PanelList(
                         }
                     }
                     if (selected) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = tokens.colors.onAccent,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(tokens.colors.accent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = tokens.colors.onAccent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -910,41 +929,63 @@ private fun EpisodePanel(
             items(items = state.episodes, key = { it.url }) { episode ->
                 val selected = episode.url == state.episode?.url
                 val interaction = rememberFocusInteraction()
-                Column(
+                val rowShape = RoundedCornerShape(12.dp)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .adaptiveFocus(interaction, RoundedCornerShape(12.dp), scale = false)
-                        .clip(RoundedCornerShape(12.dp))
+                        .adaptiveFocus(interaction, rowShape, scale = false)
+                        .clip(rowShape)
                         .background(
-                            if (selected) tokens.colors.accent else tokens.colors.surfaceCard,
+                            if (selected) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard,
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) tokens.colors.accent.copy(alpha = 0.48f) else tokens.colors.borderSubtle,
+                            shape = rowShape,
                         )
                         .clickable(
                             interactionSource = interaction,
                             indication = LocalIndication.current,
                         ) { onSelect(episode) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                        .padding(horizontal = 13.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = episode.numberLabel?.let { "Episode $it" } ?: "",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) {
-                            tokens.colors.onAccent.copy(alpha = 0.8f)
-                        } else {
-                            tokens.colors.textMuted
-                        },
-                    )
-                    Text(
-                        text = episode.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (selected) {
-                            tokens.colors.onAccent
-                        } else {
-                            tokens.colors.textPrimary
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = episode.numberLabel?.let { "Episode $it" } ?: "",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) tokens.colors.accent else tokens.colors.textMuted,
+                        )
+                        Text(
+                            text = episode.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = tokens.colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(tokens.colors.accent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = tokens.colors.onAccent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -992,13 +1033,19 @@ private fun PanelActionRow(
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
 
+    val rowShape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .adaptiveFocus(interaction, RoundedCornerShape(12.dp), scale = false)
-            .clip(RoundedCornerShape(12.dp))
+            .adaptiveFocus(interaction, rowShape, scale = false)
+            .clip(rowShape)
             .background(tokens.colors.surfaceCard)
+            .border(
+                width = 1.dp,
+                color = if (highlighted) tokens.colors.warning.copy(alpha = 0.45f) else tokens.colors.borderSubtle,
+                shape = rowShape,
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,

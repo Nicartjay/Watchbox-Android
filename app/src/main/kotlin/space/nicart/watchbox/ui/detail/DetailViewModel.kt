@@ -17,6 +17,7 @@ import space.nicart.watchbox.data.remote.CountryResolver
 import space.nicart.watchbox.data.remote.Trailer
 import space.nicart.watchbox.domain.AnimeRepository
 import space.nicart.watchbox.domain.EpisodeEntry
+import space.nicart.watchbox.domain.ServerVerification
 import space.nicart.watchbox.domain.friendlyMessage
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -124,6 +125,21 @@ class DetailViewModel(
     private var extrasJob: Job? = null
     private var trailerJob: Job? = null
     private var downloadResolveJob: Job? = null
+    private val downloadVerifyJobs = mutableMapOf<String, Job>()
+    private val verifiedDownloadStreams = mutableMapOf<String, List<StreamOption>>()
+    private var autoPlayConsumed = false
+
+    /**
+     * Claims the route's one-shot auto-play handoff.
+     *
+     * Stored on the ViewModel so it survives `DetailScreen` leaving composition while
+     * `PlayerScreen` is on top of the back stack.
+     */
+    fun consumeAutoPlay(): Boolean {
+        if (autoPlayConsumed) return false
+        autoPlayConsumed = true
+        return true
+    }
 
     private val _uiState = MutableStateFlow(
         DetailUiState(sourceIsShortReels = repository.isShortReelsSource(sourceId)),
@@ -467,67 +483,134 @@ class DetailViewModel(
             return
         }
         downloadResolveJob?.cancel()
+        downloadVerifyJobs.values.forEach(Job::cancel)
+        downloadVerifyJobs.clear()
+        verifiedDownloadStreams.clear()
         _picker.value = DownloadPickerState.Resolving(episode.url)
 
         downloadResolveJob = viewModelScope.launch {
-            repository.streamsFlow(sourceId, episode.url).collect { result ->
-              result
-                .onSuccess { streams ->
-                    // Dropped if the prompt was dismissed while this was in flight, so a
-                    // late result cannot reopen a dialog the user closed.
-                    //
-                    // Ready is accepted as well as Resolving: a progressive source emits more
-                    // than once, and the later batches arrive when the list is already up.
-                    val pending = _picker.value
-                    val episodeUrl = when (pending) {
-                        is DownloadPickerState.Resolving -> pending.episodeUrl
-                        is DownloadPickerState.Ready -> pending.episodeUrl
-                        else -> null
-                    }
-                    if (episodeUrl != episode.url) return@onSuccess
+            repository.streamBatchesFlow(sourceId, episode.url).collect { result ->
+                result
+                    .onSuccess { batch ->
+                        val pending = _picker.value
+                        val episodeUrl = when (pending) {
+                            is DownloadPickerState.Resolving -> pending.episodeUrl
+                            is DownloadPickerState.Ready -> pending.episodeUrl
+                            else -> null
+                        }
+                        if (episodeUrl != episode.url) return@onSuccess
 
-                    // Every server is offered, including those served through a proxy inside the
-                    // extension. Those used to be hidden because Media3 could not fetch them at
-                    // all; they now go through FFmpeg instead, which pulls the stream in one
-                    // session while that proxy is still alive.
-                    _picker.value = if (streams.isEmpty()) {
-                        DownloadPickerState.Failed(NO_STREAMS)
-                    } else {
-                        DownloadPickerState.Ready(
-                            episodeUrl = episode.url,
-                            episodeLabel = episode.displayName,
-                            streams = streams,
-                            // Offered only when it would do something. Downloading is a
-                            // stronger statement of intent than adding to a list, so the
-                            // default is yes - but it stays an opt-out inside this step
-                            // rather than becoming a second prompt.
-                            offerWatchlist = !_uiState.value.inWatchlist,
-                            // Carried across a re-emission rather than reset: a viewer who
-                            // unticked this must not have it tick itself again when the next
-                            // backend reports in.
-                            addToWatchlist = (pending as? DownloadPickerState.Ready)
-                                ?.addToWatchlist
-                                ?: !_uiState.value.inWatchlist,
-                            // More may still arrive, so the list says so rather than looking
-                            // complete while a server is seconds away.
-                            isLoadingMore = true,
-                        )
+                        val verified = verifiedDownloadStreams.values.flatten()
+                        val mergedStreams = if (verified.isEmpty()) {
+                            batch.streams
+                        } else {
+                            (batch.streams + verified).distinctBy { it.url }
+                        }
+                        val pendingVerifications = batch.verificationServers.filterNot {
+                            it.server in verifiedDownloadStreams
+                        }
+                        val verifyingNow = (pending as? DownloadPickerState.Ready)
+                            ?.verifyingServers
+                            .orEmpty()
+
+                        _picker.value = if (mergedStreams.isEmpty() && pendingVerifications.isEmpty()) {
+                            DownloadPickerState.Failed(NO_STREAMS, episodeUrl = episode.url)
+                        } else {
+                            DownloadPickerState.Ready(
+                                episodeUrl = episode.url,
+                                episodeLabel = episode.displayName,
+                                streams = mergedStreams,
+                                offerWatchlist = !_uiState.value.inWatchlist,
+                                addToWatchlist = (pending as? DownloadPickerState.Ready)
+                                    ?.addToWatchlist
+                                    ?: !_uiState.value.inWatchlist,
+                                isLoadingMore = true,
+                                verificationServers = pendingVerifications,
+                                verifyingServers = verifyingNow,
+                            )
+                        }
                     }
-                }
-                .onFailure { error ->
-                    // Only fatal when nothing is on offer yet. A backend failing after others
-                    // succeeded must not replace a usable list with an error.
-                    if (_picker.value !is DownloadPickerState.Ready) {
-                        _picker.value = DownloadPickerState.Failed(error.friendlyMessage())
+                    .onFailure { error ->
+                        if (_picker.value !is DownloadPickerState.Ready) {
+                            _picker.value = DownloadPickerState.Failed(
+                                message = error.friendlyMessage(),
+                                episodeUrl = episode.url,
+                                verificationRequest = error.cloudflareRequest(),
+                            )
+                        }
                     }
-                }
             }
 
-            // Nothing further is coming, so the list is complete.
             (_picker.value as? DownloadPickerState.Ready)
                 ?.takeIf { it.episodeUrl == episode.url }
                 ?.let { _picker.value = it.copy(isLoadingMore = false) }
         }
+    }
+
+    /** Re-queries a single server after the user completes Cloudflare verification in WebView. */
+    fun retryDownloadServerVerification(server: String) {
+        val current = _picker.value as? DownloadPickerState.Ready ?: return
+        val episodeUrl = current.episodeUrl
+        downloadVerifyJobs.remove(server)?.cancel()
+        _picker.value = current.copy(verifyingServers = current.verifyingServers + server)
+
+        downloadVerifyJobs[server] = viewModelScope.launch {
+            val result = repository.streamsForServer(sourceId, episodeUrl, server)
+            val latest = _picker.value as? DownloadPickerState.Ready ?: return@launch
+            if (latest.episodeUrl != episodeUrl) return@launch
+
+            result
+                .onSuccess { newStreams ->
+                    verifiedDownloadStreams[server] = newStreams
+                    val merged = if (newStreams.isEmpty()) {
+                        latest.streams
+                    } else {
+                        (latest.streams + newStreams).distinctBy { it.url }
+                    }
+                    val remaining = latest.verificationServers.filterNot {
+                        it.server.equals(server, ignoreCase = true)
+                    }
+                    _picker.value = latest.copy(
+                        streams = merged,
+                        verificationServers = remaining,
+                        verifyingServers = latest.verifyingServers - server,
+                    )
+                }
+                .onFailure { error ->
+                    val updatedRequest = error.cloudflareRequest()
+                    val updated = if (updatedRequest != null) {
+                        val exists = latest.verificationServers.any {
+                            it.server.equals(server, ignoreCase = true)
+                        }
+                        if (exists) {
+                            latest.verificationServers.map {
+                                if (it.server.equals(server, ignoreCase = true)) {
+                                    it.copy(request = updatedRequest)
+                                } else {
+                                    it
+                                }
+                            }
+                        } else {
+                            latest.verificationServers + ServerVerification(server, updatedRequest)
+                        }
+                    } else {
+                        latest.verificationServers
+                    }
+                    _picker.value = latest.copy(
+                        verificationServers = updated,
+                        verifyingServers = latest.verifyingServers - server,
+                    )
+                }
+        }
+    }
+
+    /** Re-runs stream resolution after manual verification on a Failed download modal. */
+    fun retryFailedDownload() {
+        val failed = _picker.value as? DownloadPickerState.Failed ?: return
+        val episode = _uiState.value.detail?.episodes
+            ?.firstOrNull { it.url == failed.episodeUrl }
+            ?: return
+        requestDownload(episode)
     }
 
     fun requestSeriesDownload() {
@@ -674,6 +757,9 @@ class DetailViewModel(
 
     fun dismissDownloadPicker() {
         downloadResolveJob?.cancel()
+        downloadVerifyJobs.values.forEach(Job::cancel)
+        downloadVerifyJobs.clear()
+        verifiedDownloadStreams.clear()
         _picker.value = DownloadPickerState.Hidden
     }
 

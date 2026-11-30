@@ -22,6 +22,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,6 +61,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.nicart.watchbox.cast.CastManager
 import space.nicart.watchbox.cast.CastProtocol
+import space.nicart.watchbox.core.ui.LocalFoldableState
 import space.nicart.watchbox.core.ui.LocalLayoutMetrics
 import space.nicart.watchbox.core.ui.detectPlaybackFormFactor
 import space.nicart.watchbox.cast.CastPermissions
@@ -162,23 +165,32 @@ fun PlayerScreen(
     val activityForBrightness = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
     val metricsForFocus = LocalLayoutMetrics.current
+    val foldable = LocalFoldableState.current
     val configuration = LocalConfiguration.current
     val deviceFormFactor = remember(context, configuration.smallestScreenWidthDp, configuration.uiMode) {
         detectPlaybackFormFactor(context, configuration.smallestScreenWidthDp)
     }
     val portraitPlayer = usesPortraitPlayer(state.isShortReels, deviceFormFactor)
     val focusDrivenPlayer = metricsForFocus.isFocusDriven && !portraitPlayer
-    val requestedOrientation = if (portraitPlayer) {
-        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-    } else {
-        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    // In tabletop posture (half-opened horizontally), let the foldable stay in its physical
+    // orientation instead of fighting the hinge with forced landscape.
+    val requestedOrientation = when {
+        foldable.isTabletop -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        portraitPlayer -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
+    // Guards against rapid double-back presses popping both the player and the route underneath,
+    // and prevents orientation from being re-locked while the player is animating out.
+    var isExiting by remember { mutableStateOf(false) }
+
     // --- orientation + keep-awake + immersive, restored on exit
-    DisposableEffect(requestedOrientation) {
+    // Captured once when the player opens so mid-session posture/orientation switches
+    // (e.g. foldable tabletop or short-reels resolution) never overwrite the original
+    // orientation or flash the system bars.
+    DisposableEffect(Unit) {
         val activity = context as? Activity
         val originalOrientation = activity?.requestedOrientation
-        activity?.requestedOrientation = requestedOrientation
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val insetsController = activity?.window?.let {
@@ -194,6 +206,13 @@ fun PlayerScreen(
                 originalOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             insetsController?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    LaunchedEffect(requestedOrientation, isExiting) {
+        if (isExiting) return@LaunchedEffect
+        val activity = context as? Activity
+        if (activity != null && activity.requestedOrientation != requestedOrientation) {
+            activity.requestedOrientation = requestedOrientation
         }
     }
 
@@ -237,12 +256,19 @@ fun PlayerScreen(
 
     /** Runs [leave] now, or first asks what to do with a completed temp download. */
     fun leaveAfterTempCheck(leave: () -> Unit) {
+        if (isExiting) return
+        val guardedLeave = {
+            if (!isExiting) {
+                isExiting = true
+                leave()
+            }
+        }
         val temp = tempStream
         if (temp != null && temp.progress.value.done && temp.file.length() > 0) {
             // Playback is paused by the effect watching keepTempPrompt, below the player.
-            keepTempPrompt = leave
+            keepTempPrompt = guardedLeave
         } else {
-            leave()
+            guardedLeave()
         }
     }
     val exoPlayer = remember {
@@ -1292,8 +1318,10 @@ fun PlayerScreen(
             },
     ) {
         val metrics = remember(maxWidth) { playerMetricsFor(maxWidth) }
+        val tabletopVideoHeight = foldable.horizontalHingeTop
+            ?.takeIf { foldable.isTabletop && !portraitPlayer && it >= 160.dp && it < maxHeight - 120.dp }
 
-        // --- video surface
+        // --- video surface (kept cleanly in the top half above the hinge in tabletop posture)
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -1316,7 +1344,14 @@ fun PlayerScreen(
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = if (tabletopVideoHeight != null) {
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(tabletopVideoHeight)
+            } else {
+                Modifier.fillMaxSize()
+            },
         )
 
         // --- gesture layer

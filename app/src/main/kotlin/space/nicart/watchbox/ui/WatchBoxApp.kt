@@ -127,6 +127,9 @@ fun WatchBoxApp(
                     onOpenExtensions = { collection ->
                         navController.navigate(Routes.Extensions(collection))
                     },
+                    onOpenExtensionSettings = { extension ->
+                        navController.navigate(Routes.SourceSettings(extension.pkgName, extension.name))
+                    },
                     onOpenSource = { id, name ->
                         navController.navigate(Routes.SourceBrowse(id, name))
                     },
@@ -233,8 +236,14 @@ fun WatchBoxApp(
                     key = "browse-${route.sourceId}",
                     factory = BrowseViewModel.factory(container.repository, route.sourceId),
                 )
+                val sourceIcon = remember(route.sourceId) {
+                    container.extensionManager.installed.value
+                        .firstOrNull { ext -> ext.sources.any { it.id == route.sourceId } }
+                        ?.icon
+                }
                 BrowseScreen(
                     sourceName = route.sourceName,
+                    sourceIcon = sourceIcon,
                     viewModel = viewModel,
                     supportsLatest = container.extensionManager
                         .catalogueSourceById(route.sourceId)
@@ -352,6 +361,7 @@ private fun TabShell(
     onOpenAnime: (AnimeCard) -> Unit,
     onResume: (WatchHistoryEntry) -> Unit,
     onOpenExtensions: (SourceCollection) -> Unit,
+    onOpenExtensionSettings: (space.nicart.watchbox.extension.model.Extension.Installed) -> Unit,
     onOpenSource: (sourceId: Long, sourceName: String) -> Unit,
     /** Opens a title and starts it playing, for the home hero's primary action. */
     onPlayAnime: (AnimeCard) -> Unit,
@@ -441,9 +451,17 @@ private fun TabShell(
 
                 AppTab.BROWSE, AppTab.SHORT_REELS -> {
                     val collection = selectedTab.extensionCollection(separateShortReels)
+                    val context = LocalContext.current
                     val viewModel: SourceListViewModel = viewModel(
                         key = "sources-$collection",
-                        factory = SourceListViewModel.factory(container.extensionManager, collection),
+                        factory = SourceListViewModel.factory(
+                            extensions = container.extensionManager,
+                            repository = container.repository,
+                            collection = collection,
+                            previewCacheDir = context.cacheDir.resolve(
+                                space.nicart.watchbox.core.system.AppCacheManager.SOURCE_PREVIEWS_DIR,
+                            ),
+                        ),
                     )
                     SourceListScreen(
                         viewModel = viewModel,
@@ -481,10 +499,16 @@ private fun TabShell(
                             updateInstaller = container.updateInstaller,
                             downloads = container.downloadController,
                             downloadStorage = container.downloadStorage,
+                            cacheManager = container.cacheManager,
+                            extensionManager = container.extensionManager,
                             currentVersion = space.nicart.watchbox.BuildConfig.VERSION_NAME,
                         ),
                     )
-                    SettingsScreen(viewModel = viewModel)
+                    SettingsScreen(
+                        viewModel = viewModel,
+                        onOpenExtensions = onOpenExtensions,
+                        onOpenExtensionSettings = onOpenExtensionSettings,
+                    )
                 }
             }
         }

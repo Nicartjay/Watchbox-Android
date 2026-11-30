@@ -58,6 +58,23 @@ class HomeViewModel(
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    /** Optional source filter chip selection on Home; null shows every source row. */
+    private val _selectedSourceId = MutableStateFlow<Long?>(null)
+    val selectedSourceId: StateFlow<Long?> = _selectedSourceId.asStateFlow()
+
+    /** Installed sources in this Home collection, used for row icons and quick filters. */
+    val installedSources: StateFlow<List<SourceEntry>> = extensions.installed
+        .map { installed -> installed.sourceEntries(collection) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
+
+    fun selectSourceFilter(sourceId: Long?) {
+        _selectedSourceId.value = if (_selectedSourceId.value == sourceId) null else sourceId
+    }
+
     /** Available immediately, even when a provider's home feed is slow or unavailable. */
     val shortReelsSources: StateFlow<List<SourceEntry>> = extensions.installed
         .map { installed ->

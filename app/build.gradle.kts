@@ -52,7 +52,7 @@ val tmdbApiKey = secret("TMDB_API_KEY", "d8cd4489c203c5e8c8efb70aa8e33565")
 
 // Version. `appVersionName` is the source of truth; CI may override both so a
 // tag push (v1.2.3) produces a matching APK without editing this file.
-val appVersionName = secret("WATCHBOX_VERSION_NAME", "5.1.3")
+val appVersionName = secret("WATCHBOX_VERSION_NAME", "6.0.0")
 val appVersionCode = secret("WATCHBOX_VERSION_CODE", "1").toIntOrNull() ?: 1
 
 android {
@@ -273,6 +273,7 @@ dependencies {
     implementation(platform(libs.compose.bom))
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.window)
     implementation(libs.androidx.splashscreen)
     implementation(libs.androidx.activity.compose)
 

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Transparent, tightly framed WatchBox cardboard-box emblem for in-app chrome
+  (Home header, Navigation Rail, Settings About). No white background box so the
+  cardboard box sits directly on dark surfaces at full visual size.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="720"
+    android:viewportHeight="720">
+
+    <!-- Box spans x=170..854 (684u), y=200..824 (624u), centered at (512, 512).
+         Translate by (-152, -152) to frame it tightly inside 720x720 with 18u breathing room. -->
+    <group
+        android:translateX="-152"
+        android:translateY="-152">
+
+        <path
+            android:pathData="M208.9,227.9 Q220,200 250,200 L774,200 Q804,200 815.1,227.9 L842.9,298.1 Q854,326 854,356 L854,794 Q854,824 824,824 L200,824 Q170,824 170,794 L170,356 Q170,326 181.1,298.1 Z"
+            android:fillColor="#8B5E3C" />
+
+        <group>
+            <clip-path
+                android:pathData="M208.9,227.9 Q220,200 250,200 L774,200 Q804,200 815.1,227.9 L842.9,298.1 Q854,326 854,356 L854,794 Q854,824 824,824 L200,824 Q170,824 170,794 L170,356 Q170,326 181.1,298.1 Z" />
+
+            <path
+                android:pathData="M150,190 L874,190 L874,326 L150,326 Z"
+                android:fillColor="#6B4528" />
+
+            <path
+                android:pathData="M424.2,199.9 Q425.5,190 435.5,190 L588.5,190 Q598.5,190 599.8,199.9 L614.7,316.1 Q616,326 616,336 L616,530 L556,590 L418,590 Q408,590 408,580 L408,336 Q408,326 409.3,316.1 Z"
+                android:fillColor="#FF5A22" />
+
+            <group>
+                <clip-path
+                    android:pathData="M150,190 L874,190 L874,326 L150,326 Z" />
+                <path
+                    android:pathData="M424.2,199.9 Q425.5,190 435.5,190 L588.5,190 Q598.5,190 599.8,199.9 L614.7,316.1 Q616,326 616,336 L616,530 L556,590 L418,590 Q408,590 408,580 L408,336 Q408,326 409.3,316.1 Z"
+                    android:fillColor="#C24317" />
+            </group>
+        </group>
+
+        <path
+            android:pathData="M616,530 L556,590 L556,530 Z"
+            android:fillColor="#FF9A70" />
+
+        <path
+            android:pathData="M457,396 L457,520 L567,458 Z"
+            android:fillColor="#F3F6F4"
+            android:strokeColor="#F3F6F4"
+            android:strokeWidth="18"
+            android:strokeLineJoin="round" />
+
+        <group
+            android:translateX="670"
+            android:translateY="706"
+            android:rotation="-2.5"
+            android:scaleX="1.12"
+            android:scaleY="1.12">
+            <path
+                android:pathData="M-115,-64 L115,-64 Q125,-64 125,-54 L125,54 Q125,64 115,64 L-115,64 Q-125,64 -125,54 L-125,-54 Q-125,-64 -115,-64 Z"
+                android:strokeColor="#F3F6F4"
+                android:strokeWidth="8" />
+            <path
+                android:pathData="M-19.4,34.2H-33.8C-36.9,34.2 -37.5,33 -37.5,30.4V17.5H-16V-44.4H-91.7V17.5H-73.4C-75.3,28.5 -82.1,32.4 -102,37.1L-98.1,48C-74.6,43.1 -63.6,35.3 -61,17.5H-49.6V33.7C-49.6,41.9 -46.2,45.2 -36.6,45.2H-18.7C-11,45.2 -7.7,41.9 -7.7,34.6V24.7L-19.4,21.7ZM-28.5,-27H-79.5V-33.8H-28.5ZM-79.5,-10.4V-17.2H-28.5V-10.4ZM-28.5,-0.6V7H-79.5V-0.6Z M73,-38.9C73.8,-41.2 74.5,-43.4 75.1,-45.6L64.2,-47.8C61.8,-39.5 57.7,-31.5 52.1,-24.3L61.4,-18.4H52.5V16.8L46.4,8.5C44.9,6.4 43.5,6.3 41.2,8.3L38.6,10.7H37.7V-0.4H50.4V-10.7H37.7V-17.5L47.1,-20.8C45.7,-23.9 44.4,-26.7 43,-29.4H55.5V-38.9H30.3C31.2,-41.1 32.1,-43.3 32.7,-45.4L21.9,-48C18.6,-39.3 13.4,-31.6 6.6,-24.8L16.3,-17.8C19.4,-21.2 22.6,-25.1 25.2,-29.4H31C32.4,-26.9 33.6,-24.2 34.8,-21.5H26.6V-10.7H9.7V-0.4H24.5C22.1,9.3 15.8,20.1 6.8,28.6L13.6,39.2C22,30.4 24.6,25 25.5,13.5H26.6V47.4H37.7V17.1C37.7,16 38.4,15.7 39.1,16.7L46,26.9L52.5,20.8V47.4H64.1V43.3H86.3V47.4H98.2V-18.4H83.6L90.1,-20.7C88.8,-23.8 87.4,-26.7 86,-29.4H102V-38.9ZM62.2,-18.4C64.6,-21.8 66.8,-25.6 68.8,-29.4H74.1C75.9,-26 77.5,-22.3 79.2,-18.4ZM64.1,-1.4V-8.3H86.3V-1.4ZM64.1,15.7V8.3H86.3V15.7ZM64.1,33.2V25.3H86.3V33.2Z"
+                android:fillColor="#F3F6F4" />
+        </group>
+    </group>
+</vector>

@@ -180,7 +180,12 @@ class SourceWebViewActivity : ComponentActivity() {
 
         setContent {
             val settings by container.store.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
-            WatchBoxTheme(appTheme = settings.theme, uiScale = settings.uiScale, posterScale = settings.posterScale) {
+            WatchBoxTheme(
+                appTheme = settings.theme,
+                customPalette = settings.activeCustomPalette,
+                uiScale = settings.uiScale,
+                posterScale = settings.posterScale,
+            ) {
                 val tokens = MaterialTheme.wb
                 BackHandler {
                     if (webView?.canGoBack() == true) webView?.goBack() else finishCancelled()
@@ -493,7 +498,7 @@ private fun WebViewActionButton(
     primary: Boolean = false,
 ) {
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(10.dp)
     val interaction = rememberFocusInteraction()
     val fill = if (primary) tokens.colors.accent else tokens.colors.surfaceCard
     val contentColor = if (primary) tokens.colors.onAccent else tokens.colors.textPrimary

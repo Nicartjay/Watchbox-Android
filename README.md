@@ -1,4 +1,4 @@
-<img src="docs/assets/watchbox-icon.png" alt="WatchBox app icon: the kanji 見 over a vermilion seek rule" width="96" align="right">
+<img src="docs/assets/watchbox-icon.png" alt="WatchBox app icon: brown cardboard box with orange tape, play symbol, and 見箱 stamp" width="96" align="right">
 
 # WatchBox for Android
 

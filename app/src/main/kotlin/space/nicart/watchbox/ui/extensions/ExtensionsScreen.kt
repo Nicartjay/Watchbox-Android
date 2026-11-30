@@ -1,9 +1,11 @@
 package space.nicart.watchbox.ui.extensions
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.remember
+import space.nicart.watchbox.core.ui.LocalFoldableState
 import space.nicart.watchbox.core.ui.adaptiveFocus
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,9 +21,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,19 +91,38 @@ fun ExtensionsScreen(
         contentGroups(state.available, viewModel.collection) { it.isShortReels }
     }
 
+    val foldable = LocalFoldableState.current
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val padding = sectionHorizontalPadding(maxWidth)
+        val gridColumns = if (maxWidth >= 600.dp) 2 else 1
+        val columnGap = if (gridColumns == 2) foldable.hingeAwareGap(12.dp) else 12.dp
 
-        LazyColumn(
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to tokens.colors.accent.copy(alpha = 0.09f),
+                        0.6f to tokens.colors.accent.copy(alpha = 0.02f),
+                        1f to Color.Transparent,
+                    ),
+                ),
+        )
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(gridColumns),
             modifier = Modifier.fillMaxSize().tvInitialFocus(),
             contentPadding = PaddingValues(
                 start = padding,
                 end = padding,
                 bottom = 18.dp + NavOverlayPadding,
             ),
+            horizontalArrangement = Arrangement.spacedBy(columnGap),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "header") {
+            item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -117,18 +142,28 @@ fun ExtensionsScreen(
                         ),
                         modifier = Modifier.weight(1f),
                     )
+                    val filterBtnShape = RoundedCornerShape(10.dp)
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .adaptiveFocus(filterInteraction, filterBtnShape, scale = false)
+                            .clip(filterBtnShape)
                             .background(
                                 if (state.filters.isActive) {
                                     tokens.colors.accent
                                 } else {
-                                    tokens.colors.surface
+                                    tokens.colors.surfaceCard
                                 },
                             )
-                            .adaptiveFocus(filterInteraction, RoundedCornerShape(16.dp), scale = false)
+                            .border(
+                                width = 1.dp,
+                                color = if (state.filters.isActive) {
+                                    tokens.colors.accent
+                                } else {
+                                    tokens.colors.borderSubtle
+                                },
+                                shape = filterBtnShape,
+                            )
                             .clickable(
                                 interactionSource = filterInteraction,
                                 indication = LocalIndication.current,
@@ -147,12 +182,14 @@ fun ExtensionsScreen(
                         )
                     }
                     Spacer(Modifier.size(8.dp))
+                    val refreshBtnShape = RoundedCornerShape(10.dp)
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .adaptiveFocus(refreshInteraction, RoundedCornerShape(16.dp), scale = false)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(tokens.colors.surface)
+                            .adaptiveFocus(refreshInteraction, refreshBtnShape, scale = false)
+                            .clip(refreshBtnShape)
+                            .background(tokens.colors.surfaceCard)
+                            .border(1.dp, tokens.colors.borderSubtle, refreshBtnShape)
                             .clickable(
                                 interactionSource = refreshInteraction,
                                 indication = LocalIndication.current,
@@ -178,7 +215,7 @@ fun ExtensionsScreen(
                 }
             }
 
-            item(key = "search") {
+            item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
                 WbSearchField(
                     value = state.query,
                     onValueChange = viewModel::onQueryChange,
@@ -187,14 +224,15 @@ fun ExtensionsScreen(
             }
 
             state.errorMessage?.let { message ->
-                item(key = "error") {
+                item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(tokens.colors.danger.copy(alpha = 0.12f))
+                            .border(1.dp, tokens.colors.danger.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
                             .clickable(onClick = viewModel::dismissError)
-                            .padding(16.dp),
+                            .padding(14.dp),
                     ) {
                         Text(
                             text = message,
@@ -207,13 +245,14 @@ fun ExtensionsScreen(
 
             // Surfaced deliberately — see the class note.
             if (state.failures.isNotEmpty()) {
-                item(key = "failures") {
+                item(key = "failures", span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(tokens.colors.warning.copy(alpha = 0.10f))
-                            .padding(16.dp),
+                            .border(1.dp, tokens.colors.warning.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+                            .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Row(
@@ -227,12 +266,6 @@ fun ExtensionsScreen(
                                 color = tokens.colors.warning,
                                 modifier = Modifier.weight(1f),
                             )
-                            // Dismissable because it is advisory, not actionable: a broken
-                            // extension stays broken whether or not the banner is showing, and
-                            // it previously sat above the list for ever with no way to clear it.
-                            //
-                            // Dismissal is per package, so a *different* extension failing later
-                            // still reports rather than being silently swallowed.
                             TextButton(onClick = { viewModel.dismissFailures() }) {
                                 Text(
                                     text = stringResource(R.string.extensions_failed_dismiss),
@@ -253,12 +286,12 @@ fun ExtensionsScreen(
             }
 
             if (state.installed.isNotEmpty()) {
-                item(key = "installed-label") {
+                item(key = "installed-label", span = { GridItemSpan(maxLineSpan) }) {
                     SectionLabel(stringResource(R.string.extensions_installed))
                 }
                 installedGroups.forEach { group ->
                     if (viewModel.collection == SourceCollection.ALL) {
-                        item(key = "installed-${group.collection}") {
+                        item(key = "installed-${group.collection}", span = { GridItemSpan(maxLineSpan) }) {
                             SectionLabel(
                                 stringResource(
                                     if (group.collection == SourceCollection.SHORT_REELS) R.string.extensions_short_reels
@@ -285,22 +318,22 @@ fun ExtensionsScreen(
             // there is nothing to search, and telling the user to add one is the
             // only useful thing this screen can say.
             if (state.repos.isEmpty()) {
-                item(key = "no-repos") {
+                item(key = "no-repos", span = { GridItemSpan(maxLineSpan) }) {
                     WbEmptyState(
                         title = stringResource(R.string.extensions_no_repos_title),
                         body = stringResource(R.string.extensions_no_repos_body),
                         modifier = Modifier.padding(top = 24.dp),
                     )
                 }
-                return@LazyColumn
+                return@LazyVerticalGrid
             }
 
-            item(key = "available-label") {
+            item(key = "available-label", span = { GridItemSpan(maxLineSpan) }) {
                 SectionLabel(stringResource(R.string.extensions_available))
             }
 
             if (state.available.isEmpty() && !state.isRefreshing) {
-                item(key = "available-empty") {
+                item(key = "available-empty", span = { GridItemSpan(maxLineSpan) }) {
                     Text(
                         text = if (state.filters.isActive) {
                             stringResource(R.string.extensions_no_matches)
@@ -316,7 +349,7 @@ fun ExtensionsScreen(
 
             availableGroups.forEach { group ->
                 if (viewModel.collection == SourceCollection.ALL) {
-                    item(key = "available-${group.collection}") {
+                    item(key = "available-${group.collection}", span = { GridItemSpan(maxLineSpan) }) {
                         SectionLabel(
                             stringResource(
                                 if (group.collection == SourceCollection.SHORT_REELS) R.string.extensions_short_reels
@@ -407,6 +440,7 @@ private fun InstalledRow(
                     ActionButton(
                         icon = Icons.Rounded.Download,
                         description = stringResource(R.string.extensions_update),
+                        highlighted = true,
                         onClick = onUpdate,
                     )
                 }
@@ -482,23 +516,34 @@ private fun ExtensionRow(
 ) {
     val tokens = MaterialTheme.wb
 
+    val rowShape = RoundedCornerShape(14.dp)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(rowShape)
             .background(tokens.colors.surfaceCard)
+            .border(1.dp, tokens.colors.borderSubtle, rowShape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ExtensionIconSlot(
-            drawable = iconDrawable,
-            iconUrl = iconUrl,
+        Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(42.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(tokens.colors.surface),
-        )
+                .background(tokens.colors.surface)
+                .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            ExtensionIconSlot(
+                drawable = iconDrawable,
+                iconUrl = iconUrl,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+        }
 
         Column(
             modifier = Modifier.weight(1f),
@@ -553,15 +598,22 @@ private fun ActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     onClick: () -> Unit,
+    highlighted: Boolean = false,
 ) {
     val tokens = MaterialTheme.wb
     val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
             .size(36.dp)
-            .adaptiveFocus(interaction, RoundedCornerShape(12.dp), scale = false)
-            .clip(RoundedCornerShape(12.dp))
-            .background(tokens.colors.surface)
+            .adaptiveFocus(interaction, shape, scale = false)
+            .clip(shape)
+            .background(if (highlighted) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surface)
+            .border(
+                width = 1.dp,
+                color = if (highlighted) tokens.colors.accent.copy(alpha = 0.40f) else tokens.colors.borderSubtle,
+                shape = shape,
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -572,7 +624,7 @@ private fun ActionButton(
         Icon(
             imageVector = icon,
             contentDescription = description,
-            tint = tokens.colors.textSecondary,
+            tint = if (highlighted) tokens.colors.accent else tokens.colors.textSecondary,
             modifier = Modifier.size(18.dp),
         )
     }

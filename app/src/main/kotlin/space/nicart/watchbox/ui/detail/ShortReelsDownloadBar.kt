@@ -1,12 +1,16 @@
 package space.nicart.watchbox.ui.detail
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Button
@@ -19,7 +23,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.wb
@@ -34,9 +40,18 @@ internal fun ShortReelsDownloadBar(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
+    val cardShape = RoundedCornerShape(14.dp)
+    val buttonShape = RoundedCornerShape(10.dp)
+
     Column(
-        modifier = modifier.fillMaxWidth().padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 16.dp)
+            .clip(cardShape)
+            .background(tokens.colors.surfaceCard)
+            .border(1.dp, tokens.colors.borderSubtle, cardShape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -45,31 +60,43 @@ internal fun ShortReelsDownloadBar(
             Button(
                 onClick = onDownloadAll,
                 enabled = !state.isRunning && episodeCount > 0,
+                shape = buttonShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = tokens.colors.accent,
                     contentColor = tokens.colors.onAccent,
                 ),
             ) {
-                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                Text(stringResource(R.string.download_short_reels_series, episodeCount))
+                Text(
+                    text = stringResource(R.string.download_short_reels_series, episodeCount),
+                    fontWeight = FontWeight.Bold,
+                )
             }
             if (state.isRunning) {
                 TextButton(onClick = onStopAdding) {
-                    Text(stringResource(R.string.download_short_reels_stop_adding))
+                    Text(
+                        text = stringResource(R.string.download_short_reels_stop_adding),
+                        color = tokens.colors.textSecondary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }
         Text(
             text = stringResource(R.string.download_short_reels_subtitles),
             style = MaterialTheme.typography.bodySmall,
-            color = tokens.colors.textSecondary,
+            color = tokens.colors.textMuted,
         )
         if (state.isRunning) {
             LinearProgressIndicator(
                 progress = { if (state.total > 0) state.processed.toFloat() / state.total else 0f },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp)),
                 color = tokens.colors.accent,
+                trackColor = tokens.colors.surfaceElevated,
             )
             Text(
                 text = stringResource(R.string.download_short_reels_preparing, state.processed, state.total),

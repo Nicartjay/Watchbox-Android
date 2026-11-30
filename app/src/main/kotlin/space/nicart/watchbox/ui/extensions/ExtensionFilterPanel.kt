@@ -8,10 +8,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -42,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.ui.LocalFoldableState
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.core.ui.adaptiveFocus
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
@@ -95,7 +99,12 @@ fun ExtensionFilterPanel(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+    val foldable = LocalFoldableState.current
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+        val drawerWidth = foldable.sidePanelWidth(maxWidth, preferredMax = 400.dp)
+        val drawerShape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
+
         AnimatedVisibility(
             visible = visible,
             enter = slideInHorizontally(tween(250)) { it },
@@ -103,11 +112,13 @@ fun ExtensionFilterPanel(
         ) {
             Column(
                 modifier = Modifier
-                    .width(420.dp)
+                    .width(drawerWidth)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+                    .clip(drawerShape)
                     .background(tokens.colors.surfaceElevated)
+                    .border(1.dp, tokens.colors.borderStrong, drawerShape)
                     .statusBarsPadding()
+                    .navigationBarsPadding()
                     .padding(20.dp)
                     .tvInitialFocus(),
             ) {
@@ -118,23 +129,31 @@ fun ExtensionFilterPanel(
                     Text(
                         text = stringResource(R.string.extensions_filters),
                         style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
                         color = tokens.colors.textPrimary,
                         modifier = Modifier.weight(1f),
                     )
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.extensions_filter_close),
-                        tint = tokens.colors.textMuted,
+                    Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(36.dp)
                             .adaptiveFocus(closeInteraction, RoundedCornerShape(10.dp), scale = false)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(tokens.colors.surfaceCard)
+                            .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(10.dp))
                             .clickable(
                                 interactionSource = closeInteraction,
                                 indication = LocalIndication.current,
                                 onClick = onDismiss,
-                            )
-                            .padding(9.dp),
-                    )
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.extensions_filter_close),
+                            tint = tokens.colors.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(12.dp))

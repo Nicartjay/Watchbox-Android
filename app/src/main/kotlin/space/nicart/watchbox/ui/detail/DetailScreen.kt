@@ -1,5 +1,6 @@
 package space.nicart.watchbox.ui.detail
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -9,23 +10,37 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.util.lerp
+import kotlin.math.roundToInt
+import space.nicart.watchbox.ui.components.WbAsyncImage
+import space.nicart.watchbox.ui.components.WbOverlayButtonSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,6 +70,7 @@ import space.nicart.watchbox.domain.EpisodeEntry
 import space.nicart.watchbox.ui.components.NavOverlayPadding
 import space.nicart.watchbox.ui.components.WbBackButton
 import space.nicart.watchbox.ui.webview.SourceErrorState
+import space.nicart.watchbox.ui.webview.rememberSourceWebView
 import space.nicart.watchbox.ui.components.WbLoading
 import space.nicart.watchbox.ui.components.WbPosterCard
 import space.nicart.watchbox.ui.components.WbShelfSection
@@ -136,6 +152,16 @@ fun DetailScreen(
     // Held at screen level, not in the episode row: a row scrolled out of view is destroyed,
     // and a dialog owned by one would vanish with it mid-question.
     var pendingDelete by remember { mutableStateOf<DownloadDeleteTarget?>(null) }
+    var pendingDownloadVerifyServer by remember { mutableStateOf<String?>(null) }
+    val openDownloadWebView = rememberSourceWebView {
+        val server = pendingDownloadVerifyServer
+        pendingDownloadVerifyServer = null
+        if (server != null) {
+            viewModel.retryDownloadServerVerification(server)
+        } else {
+            viewModel.retryFailedDownload()
+        }
+    }
 
     // Which list the tab strip is showing.
     //
@@ -150,14 +176,16 @@ fun DetailScreen(
     // Reviews are phone-only, so the layout has to know which it is.
     val isFocusDriven = LocalLayoutMetrics.current.isFocusDriven
 
-    // Fires once per screen, not once per recomposition: `startTarget` stays
-    // non-null for the life of the page, so an un-latched effect would re-navigate
-    // every time the user came back from the player.
-    var autoPlayed by remember { mutableStateOf(false) }
+    // Fires once per back-stack entry, not once per composition: navigating to the
+    // player disposes this composable while leaving DetailViewModel and saved state
+    // alive, so a plain `remember` latch would reset on return and bounce straight back
+    // into the player on every Back press.
+    var autoPlayed by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(autoPlay, state.startTarget, autoPlayed) {
         if (!autoPlay || autoPlayed) return@LaunchedEffect
         val target = state.startTarget ?: return@LaunchedEffect
         autoPlayed = true
+        if (!viewModel.consumeAutoPlay()) return@LaunchedEffect
         onPlay(target, state.resumeTarget?.second ?: 0L)
     }
     val listState = rememberLazyListState()
@@ -221,13 +249,12 @@ fun DetailScreen(
     // has to live inside the constraints scope - it depends on whether the hero is still
     // the thing on screen, which is not known until the viewport is measured.
     var interactionTick by remember { mutableIntStateOf(0) }
+    var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    // Draws its own background rather than relying on the window's. The screen had none, so
-    // whatever was behind it showed through - and a navigation transition or a translucent
-    // parent puts something other than the window there.
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { rootCoords = it }
             .background(MaterialTheme.wb.colors.background)
             // Any input revives the faded furniture and restarts its idle timer.
             //
@@ -253,20 +280,22 @@ fun DetailScreen(
     ) {
         val metrics = LocalLayoutMetrics.current
         val isFocusDriven = metrics.isFocusDriven
-        val isTablet = maxWidth >= 720.dp
+        // Treat unfolded foldable inner displays (>= 600dp) as expanded screens so hero height,
+        // padding, and readable content width stay cleanly proportioned.
+        val isTablet = maxWidth >= 600.dp
 
-        // A wide hero needs room for text *beside* the artwork, which a portrait tablet
-        // does not have even though it is a tablet. Gated on the landscape width rather
-        // than the form factor for that reason.
-        val usesWideHero = metrics.isTv || maxWidth >= 900.dp
+        // A wide hero needs room for text *beside* the artwork, which a portrait tablet or
+        // square unfolded foldable does not have. Gated on expanded landscape width (>= 840dp).
+        val usesWideHero = metrics.isTv || maxWidth >= 840.dp
 
         val contentPadding = when {
             metrics.isTv -> metrics.screenPadding
-            isTablet -> 32.dp
+            maxWidth >= 720.dp -> 32.dp
+            isTablet -> 24.dp
             else -> 18.dp
         }
         val contentMaxWidth = if (isTablet) {
-            (maxWidth.value * 0.6f).dp.coerceIn(520.dp, 680.dp)
+            (maxWidth.value * 0.72f).dp.coerceIn(520.dp, 680.dp)
         } else {
             maxWidth
         }
@@ -286,6 +315,17 @@ fun DetailScreen(
             detailHeroHeight(maxWidth, isTablet)
         }
 
+        val detail = state.detail
+        val hasMorphableLogo = detail?.logoUrl != null
+
+        // Reset measured logo anchor rects whenever title or window geometry changes (e.g. fold/unfold).
+        var heroLogoRestRect by remember(detail?.key, maxWidth, maxHeight, usesWideHero) {
+            mutableStateOf<Rect?>(null)
+        }
+        var headerLogoRect by remember(detail?.key, maxWidth, maxHeight, usesWideHero) {
+            mutableStateOf<Rect?>(null)
+        }
+
         val scrollOffset by remember {
             derivedStateOf {
                 if (listState.firstVisibleItemIndex == 0) {
@@ -295,13 +335,32 @@ fun DetailScreen(
                 }
             }
         }
-        val headerProgress by remember {
+        val logoMorphProgress by remember(heroLogoRestRect, headerLogoRect, heroHeight) {
             derivedStateOf {
-                val threshold = with(density) { (heroHeight - 120.dp).toPx() }
-                if (listState.firstVisibleItemIndex > 0) {
-                    1f
+                if (listState.firstVisibleItemIndex > 0) return@derivedStateOf 1f
+                val heroRect = heroLogoRestRect
+                val headerRect = headerLogoRect
+                if (heroRect != null && headerRect != null) {
+                    val distance = (heroRect.top - headerRect.top).coerceAtLeast(1f)
+                    (scrollOffset / distance).coerceIn(0f, 1f)
                 } else {
+                    val threshold = with(density) { (heroHeight - 120.dp).toPx() }.coerceAtLeast(1f)
                     (scrollOffset / threshold).coerceIn(0f, 1f)
+                }
+            }
+        }
+        val headerProgress by remember(hasMorphableLogo, logoMorphProgress, heroHeight) {
+            derivedStateOf {
+                if (hasMorphableLogo) {
+                    // Reveal the header backdrop right as the morphing logo docks into the top bar.
+                    ((logoMorphProgress - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                } else {
+                    val threshold = with(density) { (heroHeight - 120.dp).toPx() }.coerceAtLeast(1f)
+                    if (listState.firstVisibleItemIndex > 0) {
+                        1f
+                    } else {
+                        (scrollOffset / threshold).coerceIn(0f, 1f)
+                    }
                 }
             }
         }
@@ -354,8 +413,6 @@ fun DetailScreen(
             ),
             label = "detailChromeFade",
         )
-
-        val detail = state.detail
 
         // Hoisted because the action row has two homes: inside the wide hero, overlaid on
         // the artwork, and as a list item of its own on a phone.
@@ -449,6 +506,17 @@ fun DetailScreen(
                                 trailerMuted = trailerMuted,
                                 onTrailerFirstFrame = { trailerPlaying = true },
                                 chromeAlpha = chromeAlpha,
+                                hideLogoImage = hasMorphableLogo && heroLogoRestRect != null && headerLogoRect != null,
+                                onLogoPositioned = { coords ->
+                                    val root = rootCoords
+                                    if (root != null && root.isAttached && coords.isAttached && listState.firstVisibleItemIndex == 0) {
+                                        val liveRect = root.localBoundingBoxOf(coords, clipBounds = false)
+                                        heroLogoRestRect = liveRect.translate(
+                                            0f,
+                                            listState.firstVisibleItemScrollOffset.toFloat(),
+                                        )
+                                    }
+                                },
                                 // Hosted by the hero rather than placed after it, now
                                 // that the artwork takes the whole viewport: as a
                                 // sibling below it the row would start one screen down,
@@ -481,7 +549,7 @@ fun DetailScreen(
                                                                 ?.state != DownloadState.COMPLETED,
                                                         )
                                                     },
-                                                    size = 48.dp,
+                                                    size = if (isTablet) 52.dp else 48.dp,
                                                 )
                                             }
                                         },
@@ -522,6 +590,17 @@ fun DetailScreen(
                                 trailer = state.trailer,
                                 trailerMuted = trailerMuted,
                                 onTrailerFirstFrame = { trailerPlaying = true },
+                                hideLogoImage = hasMorphableLogo && heroLogoRestRect != null && headerLogoRect != null,
+                                onLogoPositioned = { coords ->
+                                    val root = rootCoords
+                                    if (root != null && root.isAttached && coords.isAttached && listState.firstVisibleItemIndex == 0) {
+                                        val liveRect = root.localBoundingBoxOf(coords, clipBounds = false)
+                                        heroLogoRestRect = liveRect.translate(
+                                            0f,
+                                            listState.firstVisibleItemScrollOffset.toFloat(),
+                                        )
+                                    }
+                                },
                             )
                         }
                     }
@@ -565,7 +644,7 @@ fun DetailScreen(
                                                         ?.state != DownloadState.COMPLETED,
                                                 )
                                             },
-                                            size = 48.dp,
+                                            size = if (isTablet) 52.dp else 48.dp,
                                         )
                                     }
                                 },
@@ -576,18 +655,23 @@ fun DetailScreen(
                     // Skipped on a wide screen: the hero already carries the year,
                     // rating, episode count and genres, so this repeats them.
                     if (!usesWideHero) item(key = "meta") {
-                        DetailMetaInfo(
-                            detail = detail,
-                            sourceIcon = extensionIcon,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = contentPadding)
-                                .padding(bottom = 20.dp)
-                                .then(
-                                    if (isTablet) Modifier.widthIn(max = contentMaxWidth)
-                                    else Modifier,
-                                ),
-                        )
+                                .padding(bottom = 20.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DetailMetaInfo(
+                                detail = detail,
+                                sourceIcon = extensionIcon,
+                                modifier = Modifier
+                                    .then(
+                                        if (isTablet) Modifier.widthIn(max = contentMaxWidth)
+                                        else Modifier.fillMaxWidth(),
+                                    ),
+                            )
+                        }
                     }
 
                     // Availability, when TMDB knows of any in the user's country. Above
@@ -646,6 +730,11 @@ fun DetailScreen(
                                             R.string.detail_videos_count,
                                             detail.extras.videos.size,
                                         )
+                                    },
+                                    badge = if (showEpisodes && detail.episodes.isNotEmpty()) {
+                                        "${detail.episodes.size}"
+                                    } else {
+                                        null
                                     },
                                     isTablet = isTablet,
                                     modifier = Modifier
@@ -787,12 +876,37 @@ fun DetailScreen(
                 // control up here names the action row as its Down, so focus can always
                 // get back into the content and the "stuck on Back" trap stays closed.
                 Box(modifier = Modifier.fillMaxSize().zIndex(2f)) {
+                    // Always-present invisible anchor measuring the exact header logo slot from
+                    // frame 1 so the morph begins smoothly on the very first pixel of scroll.
+                    if (hasMorphableLogo) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(
+                                    start = 14.dp + WbOverlayButtonSize + 12.dp,
+                                    end = 14.dp + WbOverlayButtonSize + 12.dp,
+                                    top = 8.dp + (WbOverlayButtonSize - 38.dp) / 2,
+                                )
+                                .height(38.dp)
+                                .onGloballyPositioned { coords ->
+                                    val root = rootCoords
+                                    if (root != null && root.isAttached && coords.isAttached) {
+                                        headerLogoRect = root.localBoundingBoxOf(coords, clipBounds = false)
+                                    }
+                                },
+                        )
+                    }
+
                     DetailFloatingHeader(
                         detail = detail,
                         progress = headerProgress,
                         inWatchlist = state.inWatchlist,
                         onBack = onBack,
                         onToggleWatchlist = viewModel::toggleWatchlist,
+                        hideLogoImage = hasMorphableLogo && headerLogoRect != null &&
+                            (heroLogoRestRect != null || logoMorphProgress >= 1f),
                         // Still refused focus, and this is the part that always needed to
                         // be: it appears only once scrolled, and both of its controls are
                         // duplicated - Back by the hardware key, the watchlist by the
@@ -808,14 +922,50 @@ fun DetailScreen(
                             ),
                     )
 
+                    // Single shared morphing title logo that rides smoothly from the hero into the
+                    // floating header without duplicating or reloading the artwork.
+                    val targetHeaderRect = headerLogoRect
+                    val startHeroRect = heroLogoRestRect
+                    if (detail.logoUrl != null && targetHeaderRect != null &&
+                        (startHeroRect != null || logoMorphProgress >= 1f)
+                    ) {
+                        val effectiveStart = startHeroRect ?: targetHeaderRect
+                        val easedT = FastOutSlowInEasing.transform(logoMorphProgress)
+                        val currentLeft = lerp(effectiveStart.left, targetHeaderRect.left, easedT)
+                        val currentTop = lerp(effectiveStart.top, targetHeaderRect.top, logoMorphProgress)
+                        val currentWidthPx = lerp(effectiveStart.width, targetHeaderRect.width, easedT)
+                        val currentHeightPx = lerp(effectiveStart.height, targetHeaderRect.height, easedT)
+                        val logoAlpha = lerp(chromeAlpha, 1f, logoMorphProgress)
+                        val horizontalBias = if (usesWideHero) lerp(-1f, 0f, easedT) else 0f
+
+                        with(density) {
+                            WbAsyncImage(
+                                url = detail.logoUrl,
+                                contentDescription = detail.title,
+                                contentScale = ContentScale.Fit,
+                                alignment = BiasAlignment(horizontalBias = horizontalBias, verticalBias = 0f),
+                                transparentPlaceholder = true,
+                                modifier = Modifier
+                                    .offset {
+                                        IntOffset(currentLeft.roundToInt(), currentTop.roundToInt())
+                                    }
+                                    .size(
+                                        width = currentWidthPx.toDp(),
+                                        height = currentHeightPx.toDp(),
+                                    )
+                                    .alpha(logoAlpha),
+                            )
+                        }
+                    }
+
                     if (backButtonVisible) {
                         WbBackButton(
                             onClick = onBack,
-                            background = Color.Black.copy(alpha = 0.35f),
+                            background = Color.Black.copy(alpha = 0.52f),
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .statusBarsPadding()
-                                .padding(start = 12.dp, top = 8.dp)
+                                .padding(start = 14.dp, top = 8.dp)
                                 // Fades with the rest of the furniture. Still focusable
                                 // while invisible, but that costs nothing: reaching it
                                 // takes a key press, and any key press brings it back
@@ -855,7 +1005,7 @@ fun DetailScreen(
                         TrailerMuteButton(
                             muted = trailerMuted,
                             onToggle = { trailerMuted = !trailerMuted },
-                            background = Color.Black.copy(alpha = 0.35f),
+                            background = Color.Black.copy(alpha = 0.52f),
                             // Same top inset as the back button so the two sit level, and
                             // the mirror of its start inset at the other edge.
                             modifier = Modifier
@@ -909,6 +1059,14 @@ fun DetailScreen(
             onPickSubtitle = viewModel::confirmDownloadWithSubtitle,
             onSkipSubtitle = viewModel::confirmDownloadWithoutSubtitle,
             onToggleWatchlist = viewModel::setDownloadWatchlist,
+            onVerifyServer = { verification ->
+                pendingDownloadVerifyServer = verification.server
+                openDownloadWebView(verification.request)
+            },
+            onVerifyFailed = { request ->
+                pendingDownloadVerifyServer = null
+                openDownloadWebView(request)
+            },
             onDismiss = viewModel::dismissDownloadPicker,
         )
     }

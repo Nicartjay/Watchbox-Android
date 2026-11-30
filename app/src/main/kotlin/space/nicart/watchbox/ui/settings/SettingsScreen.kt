@@ -1,11 +1,16 @@
 package space.nicart.watchbox.ui.settings
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import space.nicart.watchbox.core.ui.adaptiveFocus
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,31 +19,62 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BookmarkRemove
+import androidx.compose.material.icons.rounded.Cached
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.SdStorage
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -52,74 +88,140 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import space.nicart.watchbox.core.system.BatteryAction
-import space.nicart.watchbox.core.system.BatteryOptimization
-import space.nicart.watchbox.core.system.batteryActionFor
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import space.nicart.watchbox.core.ui.tvInitialFocus
+import androidx.media3.common.util.UnstableApi
+import kotlinx.coroutines.delay
 import space.nicart.watchbox.BuildConfig
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.system.BatteryAction
+import space.nicart.watchbox.core.system.BatteryOptimization
+import space.nicart.watchbox.core.system.batteryActionFor
 import space.nicart.watchbox.core.ui.AppTheme
+import space.nicart.watchbox.core.ui.CustomThemePalette
+import space.nicart.watchbox.core.ui.LocalFoldableState
+import space.nicart.watchbox.core.ui.LocalLayoutMetrics
+import space.nicart.watchbox.core.ui.adaptiveFocus
 import space.nicart.watchbox.core.ui.paletteForPreview
-import space.nicart.watchbox.data.remote.AppUpdate
+import space.nicart.watchbox.core.ui.tvInitialFocus
+import space.nicart.watchbox.core.ui.wb
+import space.nicart.watchbox.data.local.AppSettings
+import space.nicart.watchbox.data.local.DOWNLOAD_CONCURRENCY_MAX
+import space.nicart.watchbox.data.local.DOWNLOAD_CONCURRENCY_MIN
+import space.nicart.watchbox.data.local.ExtensionRepo
 import space.nicart.watchbox.data.local.POSTER_SCALE_MAX
 import space.nicart.watchbox.data.local.POSTER_SCALE_MIN
 import space.nicart.watchbox.data.local.UI_SCALE_MAX
 import space.nicart.watchbox.data.local.UI_SCALE_MIN
-import space.nicart.watchbox.data.local.ExtensionRepo
+import space.nicart.watchbox.data.remote.AppUpdate
+import space.nicart.watchbox.data.remote.ReleaseNote
 import space.nicart.watchbox.data.remote.SubtitleProvider
-import space.nicart.watchbox.ui.player.SubtitleBackground
-import space.nicart.watchbox.ui.player.subtitleStyle
-import space.nicart.watchbox.core.ui.LocalLayoutMetrics
-import space.nicart.watchbox.core.ui.wb
+import space.nicart.watchbox.extension.ExtensionUpdateCounts
+import space.nicart.watchbox.extension.SourceCollection
+import space.nicart.watchbox.extension.isShortReels
+import space.nicart.watchbox.extension.model.Extension
 import space.nicart.watchbox.ui.components.NavOverlayPadding
+import space.nicart.watchbox.ui.components.WbChip
 import space.nicart.watchbox.ui.components.WbScreenHeader
 import space.nicart.watchbox.ui.components.sectionHorizontalPadding
-import androidx.compose.runtime.withFrameNanos
-import kotlinx.coroutines.delay
-import space.nicart.watchbox.data.remote.ReleaseNote
-import space.nicart.watchbox.ui.download.formatBytes
-import androidx.media3.common.util.UnstableApi
 import space.nicart.watchbox.ui.download.DownloadDeleteDialog
 import space.nicart.watchbox.ui.download.DownloadDeleteTarget
-import space.nicart.watchbox.data.local.DOWNLOAD_CONCURRENCY_MAX
-import space.nicart.watchbox.data.local.DOWNLOAD_CONCURRENCY_MIN
-import space.nicart.watchbox.ui.components.WbChip
+import space.nicart.watchbox.ui.download.formatBytes
+import space.nicart.watchbox.ui.extensions.ExtensionIconSlot
+import space.nicart.watchbox.ui.player.SubtitleBackground
+import space.nicart.watchbox.ui.player.subtitleStyle
+import kotlin.math.roundToInt
+
+/** Top-level settings categories, rendered as a side rail on tablets/TV and pill tabs on phones. */
+private enum class SettingsSection(
+    val titleRes: Int,
+    val descRes: Int,
+    val icon: ImageVector,
+) {
+    APPEARANCE(
+        titleRes = R.string.settings_appearance,
+        descRes = R.string.settings_appearance_desc,
+        icon = Icons.Rounded.Palette,
+    ),
+    PLAYBACK(
+        titleRes = R.string.settings_playback,
+        descRes = R.string.settings_playback_desc,
+        icon = Icons.Rounded.PlayCircle,
+    ),
+    SUBTITLES(
+        titleRes = R.string.settings_subtitles,
+        descRes = R.string.settings_subtitles_desc,
+        icon = Icons.Rounded.Subtitles,
+    ),
+    EXTENSIONS(
+        titleRes = R.string.settings_extensions_section,
+        descRes = R.string.settings_extensions_desc,
+        icon = Icons.Rounded.Extension,
+    ),
+    STORAGE(
+        titleRes = R.string.settings_storage_data,
+        descRes = R.string.settings_storage_data_desc,
+        icon = Icons.Rounded.Storage,
+    ),
+    ABOUT(
+        titleRes = R.string.settings_about_updates,
+        descRes = R.string.settings_about_updates_desc,
+        icon = Icons.Rounded.Info,
+    ),
+}
 
 /**
  * Settings.
  *
- * Grouped rows on a plain background, matching Nuvio's settings pattern. The
- * repository URL is editable here because the app has no content of its own until
- * an extension is installed, and the default repo may not be the one you want.
+ * Uses a responsive two-pane master-detail layout on tablets and TVs (`>= 720dp`) and a horizontal
+ * category strip on phones so every preference group is one tap away without an endless scroll.
  */
 @UnstableApi
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
+    onOpenExtensions: (SourceCollection) -> Unit = {},
+    onOpenExtensionSettings: (Extension.Installed) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val metrics = LocalLayoutMetrics.current
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val storageState by viewModel.storage.collectAsStateWithLifecycle()
+    val installedExtensions by viewModel.installedExtensions.collectAsStateWithLifecycle()
+    val extensionUpdateCounts by viewModel.extensionUpdateCounts.collectAsStateWithLifecycle()
+    val updatingExtensions by viewModel.updatingExtensions.collectAsStateWithLifecycle()
+    val changelog by viewModel.changelog.collectAsStateWithLifecycle()
+    val tokens = MaterialTheme.wb
+
+    val activeSectionName by viewModel.activeSectionName.collectAsStateWithLifecycle()
+    val activeSection = remember(activeSectionName) {
+        SettingsSection.entries.firstOrNull { it.name == activeSectionName }
+            ?: SettingsSection.APPEARANCE
+    }
     var confirmClearDownloads by remember { mutableStateOf(false) }
 
-    // Re-measured on every resume, for the same reason the battery row re-reads its state: a
-    // download finishing while this screen is open makes the figure wrong, and walking the
-    // directory is far too slow to do per recomposition.
+    // Re-measured on every resume so storage figures stay accurate after returning from downloads.
     val storageLifecycle = LocalLifecycleOwner.current
     DisposableEffect(storageLifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -128,28 +230,17 @@ fun SettingsScreen(
         storageLifecycle.lifecycle.addObserver(observer)
         onDispose { storageLifecycle.lifecycle.removeObserver(observer) }
     }
-    val changelog by viewModel.changelog.collectAsStateWithLifecycle()
-    val tokens = MaterialTheme.wb
 
     var repoDraft by remember { mutableStateOf("") }
     var repoError by remember { mutableStateOf<String?>(null) }
-
-    // Resolved outside the click handler; stringResource is not callable there.
     val addRepoInvalid = stringResource(R.string.settings_repos_invalid)
     val addRepoDuplicate = stringResource(R.string.settings_repos_duplicate)
-
     val repoFieldFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-
-    /** True while the text field is open. On TV it starts closed; elsewhere always open. */
     var repoEditing by remember { mutableStateOf(false) }
+    var paletteEditorVisible by remember { mutableStateOf(false) }
+    var editingPalette by remember { mutableStateOf<CustomThemePalette?>(null) }
 
-    /**
-     * Validates and adds whatever is in the field.
-     *
-     * Shared by the Add button and the keyboard's Done action: a duplicate or a typo has
-     * to report the same way from both, or one path looks broken.
-     */
     fun submitRepo() {
         val url = repoDraft.trim()
         repoError = when {
@@ -162,8 +253,6 @@ fun SettingsScreen(
             else -> {
                 viewModel.addRepo(url)
                 repoDraft = ""
-                // Closed after a successful add, so focus returns to the row list and
-                // the keyboard goes away.
                 repoEditing = false
                 focusManager.clearFocus()
                 null
@@ -171,577 +260,295 @@ fun SettingsScreen(
         }
     }
 
+    val hasUpdate = updateState is UpdateUiState.Available
+    val extensionUpdateTotal = extensionUpdateCounts.total
+
+    @Composable
+    fun sectionSubtitle(section: SettingsSection): String = when (section) {
+        SettingsSection.APPEARANCE ->
+            "${settings.activeThemeLabel} · ${(settings.uiScale * 100).roundToInt()}%"
+
+        SettingsSection.PLAYBACK -> buildList {
+            if (settings.autoPlayNext) add("Auto-next")
+            if (settings.backgroundPlayback) add("Background")
+            if (settings.autoplayTrailers) add("Trailers")
+        }.ifEmpty { listOf("Standard") }.joinToString(" · ")
+
+        SettingsSection.SUBTITLES ->
+            "${settings.subtitleStyle().size.name.lowercase().replaceFirstChar(Char::uppercase)} · " +
+                "${settings.subtitleProviders.size} sources"
+
+        SettingsSection.EXTENSIONS -> {
+            val installedLabel = if (installedExtensions.size == 1) {
+                stringResource(R.string.settings_extensions_count_one)
+            } else {
+                stringResource(R.string.settings_extensions_count_many, installedExtensions.size)
+            }
+            val reposLabel = if (settings.repos.size == 1) {
+                stringResource(R.string.settings_repos_count_one)
+            } else {
+                stringResource(R.string.settings_repos_count_many, settings.repos.size)
+            }
+            when {
+                extensionUpdateTotal == 1 ->
+                    "${stringResource(R.string.settings_extensions_updates_one)} · $installedLabel"
+                extensionUpdateTotal > 1 ->
+                    "${stringResource(R.string.settings_extensions_updates_many, extensionUpdateTotal)} · $installedLabel"
+                installedExtensions.isNotEmpty() -> "$installedLabel · $reposLabel"
+                else -> reposLabel
+            }
+        }
+
+        SettingsSection.STORAGE -> {
+            val combined = storageState.usedBytes + storageState.totalCacheBytes
+            if (combined > 0L) formatBytes(combined) else "0 B"
+        }
+
+        SettingsSection.ABOUT -> if (hasUpdate) {
+            stringResource(R.string.settings_update_badge)
+        } else {
+            "v${BuildConfig.VERSION_NAME}"
+        }
+    }
+
+    val foldable = LocalFoldableState.current
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val padding = sectionHorizontalPadding(maxWidth)
+        val isTwoPane = maxWidth >= TWO_PANE_BREAKPOINT
+        // Narrower rail on unfolded 600..739dp foldables gives the right detail pane generous
+        // breathing room; in book posture align the rail to the left half so nothing sits on the crease.
+        val baseRailWidth = if (maxWidth < 740.dp) 212.dp else RAIL_WIDTH
+        val railWidth = foldable.verticalHingeLeft?.let { hingeLeft ->
+            minOf(baseRailWidth, (hingeLeft - padding - 6.dp).coerceAtLeast(180.dp))
+        } ?: baseRailWidth
+        val paneGap = foldable.hingeAwareGap(20.dp)
 
-        LazyColumn(
-            // On the list, not the screen: the focusable rows are children of this
-            // LazyColumn, so a claim on the outer Box resolves before any of them exist
-            // and focus lands nowhere.
-            modifier = Modifier.fillMaxSize().tvInitialFocus(),
-            contentPadding = PaddingValues(
-                start = padding,
-                end = padding,
-                bottom = 18.dp + NavOverlayPadding,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item(key = "header") {
-                Box(modifier = Modifier.statusBarsPadding().padding(top = 10.dp)) {
-                    WbScreenHeader(title = stringResource(R.string.title_settings))
-                }
-            }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to tokens.colors.accent.copy(alpha = 0.09f),
+                        0.6f to tokens.colors.accent.copy(alpha = 0.02f),
+                        1f to Color.Transparent,
+                    ),
+                ),
+        )
 
-            // -------------------------------------------------- appearance
-            item(key = "appearance-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_appearance))
-            }
+        if (isTwoPane) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(horizontal = padding)
+                    .padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(paneGap),
+            ) {
+                // Left navigation rail
+                Column(
+                    modifier = Modifier
+                        .width(railWidth)
+                        .fillMaxHeight()
+                        .padding(bottom = 18.dp + NavOverlayPadding),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.title_settings),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.colors.textPrimary,
+                        )
+                        VersionBadge(
+                            version = "v${BuildConfig.VERSION_NAME}",
+                            highlight = hasUpdate,
+                        )
+                    }
 
-            item(key = "theme") {
-                SettingsCard {
-                    Text(
-                        text = stringResource(R.string.settings_theme),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = tokens.colors.textPrimary,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AppTheme.entries.forEach { theme ->
-                            ThemeSwatch(
-                                theme = theme,
-                                selected = theme == settings.theme,
-                                onClick = { viewModel.setTheme(theme) },
+                    Spacer(Modifier.height(16.dp))
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .tvInitialFocus(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(SettingsSection.entries, key = { it.name }) { section ->
+                            RailNavItem(
+                                section = section,
+                                subtitle = sectionSubtitle(section),
+                                selected = section == activeSection,
+                                showBadge = section == SettingsSection.ABOUT && hasUpdate,
+                                badgeCount = if (section == SettingsSection.EXTENSIONS) extensionUpdateTotal else 0,
+                                onClick = { viewModel.selectSection(section.name) },
                             )
                         }
                     }
                 }
-            }
 
-            // ---------------------------------------------------- playback
-            item(key = "playback-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_playback))
-            }
-
-            item(key = "auto-next") {
-                SettingsToggleRow(
-                    title = stringResource(R.string.settings_auto_next),
-                    checked = settings.autoPlayNext,
-                    onCheckedChange = viewModel::setAutoPlayNext,
-                )
-            }
-
-            item(key = "background-play") {
-                SettingsToggleRow(
-                    title = stringResource(R.string.settings_background_play),
-                    checked = settings.backgroundPlayback,
-                    onCheckedChange = viewModel::setBackgroundPlayback,
-                    summary = stringResource(R.string.settings_background_play_summary),
-                )
-            }
-
-            item(key = "autoplay-trailers") {
-                SettingsToggleRow(
-                    title = stringResource(R.string.settings_autoplay_trailers),
-                    checked = settings.autoplayTrailers,
-                    onCheckedChange = viewModel::setAutoplayTrailers,
-                    summary = stringResource(R.string.settings_autoplay_trailers_summary),
-                )
-            }
-
-            // Directly below the setting that produces the trailer, and only useful when
-            // that one is on: a mute button for a video that never plays controls nothing.
-            if (settings.autoplayTrailers) {
-                item(key = "trailer-mute-button") {
-                    SettingsToggleRow(
-                        title = stringResource(R.string.settings_trailer_mute_button),
-                        checked = settings.trailerMuteButton,
-                        onCheckedChange = viewModel::setTrailerMuteButton,
-                        summary = stringResource(
-                            R.string.settings_trailer_mute_button_summary,
-                        ),
-                    )
-                }
-            }
-
-            item(key = "nsfw") {
-                SettingsToggleRow(
-                    title = stringResource(R.string.settings_nsfw),
-                    checked = settings.nsfwSourcesEnabled,
-                    onCheckedChange = viewModel::setNsfwEnabled,
-                )
-            }
-
-            item(key = "battery") {
-                BatteryOptimizationRow()
-            }
-
-            // ----------------------------------------------- repositories
-            item(key = "repos-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_repos))
-            }
-
-            item(key = "repos") {
-                SettingsCard {
-                    Text(
-                        text = stringResource(R.string.settings_repos_summary),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.textMuted,
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-
-                    if (settings.repos.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.settings_repos_empty),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.colors.textMuted,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-
-                    settings.repos.forEach { repo ->
-                        RepoRow(
-                            repo = repo,
-                            onToggle = { viewModel.setRepoEnabled(repo.url, it) },
-                            // Every repository can be removed, including the last:
-                            // an empty list is the initial state now that none ships
-                            // by default, and the extension screen explains it.
-                            onRemove = { viewModel.removeRepo(repo.url) },
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-
-                    // On TV the field is not focusable until the user opens it. A
-                    // TextField that takes focus on entry raises the IME, which then
-                    // consumes every D-pad press - the remote appears to move only
-                    // keyboard keys and no app row can be reached. Pressing OK on this
-                    // row is what hands focus to the field.
-                    if (metrics.isTv && !repoEditing) {
-                        SettingsActionRow(
-                            title = repoDraft.ifBlank {
-                                stringResource(R.string.settings_repos_hint)
-                            },
-                            onClick = { repoEditing = true },
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = repoDraft,
-                            onValueChange = {
-                                repoDraft = it
-                                repoError = null
-                            },
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.settings_repos_hint),
-                                    color = tokens.colors.textMuted,
-                                )
-                            },
-                            isError = repoError != null,
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = tokens.colors.surface,
-                                unfocusedContainerColor = tokens.colors.surface,
-                                focusedBorderColor = tokens.colors.borderDefault,
-                                unfocusedBorderColor = tokens.colors.borderSubtle,
-                                focusedTextColor = tokens.colors.textPrimary,
-                                unfocusedTextColor = tokens.colors.textPrimary,
-                                cursorColor = tokens.colors.accent,
-                            ),
-                            // Done commits, so a remote's OK adds the repository without
-                            // having to reach the Add button.
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { submitRepo() }),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(repoFieldFocus),
-                        )
-
-                        // Focus is requested only once the user asked to edit, so the
-                        // keyboard never appears unbidden.
-                        LaunchedEffect(repoEditing) {
-                            if (repoEditing) {
-                                runCatching { repoFieldFocus.requestFocus() }
-                            }
-                        }
-                    }
-
-                    repoError?.let { message ->
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.colors.danger,
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SettingsTextAction(
-                            label = stringResource(R.string.settings_repos_add),
-                            onClick = ::submitRepo,
-                        )
-                        SettingsTextAction(
-                            label = stringResource(R.string.settings_repos_clear),
-                            onClick = {
-                                viewModel.resetRepos()
-                                repoDraft = ""
-                                repoError = null
-                            },
-                        )
-                    }
-                }
-            }
-
-            // ----------------------------------------------------- display
-            item(key = "display-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_display))
-            }
-
-            item(key = "scale") {
-                SettingsCard {
-                    Text(
-                        text = stringResource(R.string.settings_scale_summary),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.textMuted,
-                    )
-                    Spacer(Modifier.height(14.dp))
-
-                    ScaleSlider(
-                        label = stringResource(R.string.settings_ui_scale),
-                        value = settings.uiScale,
-                        range = UI_SCALE_MIN..UI_SCALE_MAX,
-                        onValueChange = viewModel::setUiScale,
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-
-                    ScaleSlider(
-                        label = stringResource(R.string.settings_poster_scale),
-                        value = settings.posterScale,
-                        range = POSTER_SCALE_MIN..POSTER_SCALE_MAX,
-                        onValueChange = viewModel::setPosterScale,
-                    )
-                }
-            }
-
-            // --------------------------------------------------- subtitles
-            item(key = "subtitles-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_subtitles))
-            }
-
-            item(key = "subtitles") {
-                SettingsCard {
-                    val style = settings.subtitleStyle()
-
-                    SubtitlePreview(style = style)
-
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = stringResource(R.string.settings_subtitle_size),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.colors.textMuted,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    SubtitleSizeRow(
-                        selected = style.size,
-                        onSelect = viewModel::setSubtitleSize,
-                    )
-
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = stringResource(R.string.settings_subtitle_background),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.colors.textMuted,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    SubtitleBackgroundColumn(
-                        selected = style.background,
-                        onSelect = viewModel::setSubtitleBackground,
-                    )
-
-                    // Only shown when an edge is actually drawn.
-                    if (style.usesEdge) {
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = stringResource(R.string.settings_subtitle_edge_width),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = tokens.colors.textMuted,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        SubtitleEdgeWidthRow(
-                            selected = style.edgeWidth,
-                            onSelect = viewModel::setSubtitleEdgeWidth,
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = stringResource(R.string.settings_subtitle_color),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.colors.textMuted,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    SubtitleColorRow(
-                        selected = style.textColor,
-                        onSelect = viewModel::setSubtitleTextColor,
-                    )
-
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = stringResource(R.string.settings_subtitle_opacity),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.colors.textMuted,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    SubtitleOpacityRow(
-                        selected = style.backgroundOpacity,
-                        onSelect = viewModel::setSubtitleBackgroundOpacity,
-                        // Opacity has no effect without something to be opaque.
-                        enabled = style.background == SubtitleBackground.BACKGROUND ||
-                            style.background == SubtitleBackground.FULL_BACKGROUND,
-                    )
-                }
-            }
-
-            item(key = "subtitle-bold") {
-                SettingsToggleRow(
-                    title = stringResource(R.string.settings_subtitle_bold),
-                    checked = settings.subtitleBold,
-                    onCheckedChange = viewModel::setSubtitleBold,
-                )
-            }
-
-            // ---------------------------------------------- online subtitles
-            item(key = "artwork-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_artwork))
-            }
-
-            item(key = "artwork") {
-                SettingsCard {
-                    Text(
-                        text = stringResource(R.string.settings_artwork_language),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.colors.textMuted,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    ArtworkLanguageRow(
-                        selected = settings.artworkLanguage,
-                        onSelect = viewModel::setArtworkLanguage,
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        // The fallback is stated, because coverage outside English is thin
-                        // and a title showing English artwork under a Japanese setting would
-                        // otherwise look like the preference being ignored.
-                        text = stringResource(R.string.settings_artwork_language_note),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.colors.textMuted,
-                    )
-                }
-            }
-
-            item(key = "subtitle-online-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_subtitle_online))
-            }
-
-            item(key = "subtitle-online") {
-                SettingsCard {
-                    Text(
-                        text = stringResource(R.string.settings_subtitle_sources),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.colors.textMuted,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    SubtitleProviderRow(
-                        enabled = settings.subtitleProviders,
-                        onToggle = viewModel::toggleSubtitleProvider,
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        // Stated because neither half is guessable from the chips: that all of
-                        // them are searched together, and that turning the last one off is not a
-                        // way to disable the feature.
-                        text = stringResource(R.string.settings_subtitle_sources_note),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.colors.textMuted,
-                    )
-
-                    // The key field only appears while the provider that needs one is enabled,
-                    // so the keyless catalogues have nothing extra to fill in.
-                    if (SubtitleProvider.OPEN_SUBTITLES_API in settings.subtitleProviders) {
-                        Spacer(Modifier.height(14.dp))
-                        SubtitleApiKeyField(
-                            saved = settings.subtitleApiKey,
-                            onSave = viewModel::setSubtitleApiKey,
-                        )
-                    }
-                }
-            }
-
-            // -------------------------------------------------------- data
-            item(key = "data-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_data))
-            }
-
-            item(key = "clear-history") {
-                SettingsActionRow(
-                    title = stringResource(R.string.settings_clear_history),
-                    onClick = viewModel::clearHistory,
-                )
-            }
-
-            item(key = "clear-list") {
-                SettingsActionRow(
-                    title = stringResource(R.string.settings_clear_list),
-                    onClick = viewModel::clearWatchlist,
-                )
-            }
-
-            // ------------------------------------------------------ storage
-            item(key = "storage-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_storage))
-            }
-
-            item(key = "storage-usage") {
-                StorageUsageCard(state = storageState)
-            }
-
-            item(key = "download-wifi-only") {
-                SettingsToggleRow(
-                    title = stringResource(R.string.settings_download_wifi_only),
-                    checked = settings.downloadWifiOnly,
-                    onCheckedChange = viewModel::setDownloadWifiOnly,
-                    summary = stringResource(R.string.settings_download_wifi_only_summary),
-                )
-            }
-
-            item(key = "download-concurrency") {
-                DownloadConcurrencyCard(
-                    selected = settings.downloadConcurrency,
-                    onSelect = viewModel::setDownloadConcurrency,
-                )
-            }
-
-            // Only where there is a choice to make. A device with one volume needs no
-            // picker, and most phones have exactly one.
-            if (storageState.volumes.size > 1) {
-                item(key = "download-volume") {
-                    DownloadVolumeCard(
-                        state = storageState,
-                        onSelect = viewModel::setDownloadVolume,
-                    )
-                }
-            }
-
-            item(key = "clear-video-cache") {
-                SettingsActionRow(
-                    title = stringResource(R.string.settings_video_cache_clear),
-                    subtitle = if (storageState.videoCacheBytes > 0L) {
-                        space.nicart.watchbox.ui.download.formatBytes(storageState.videoCacheBytes)
-                    } else {
-                        stringResource(R.string.settings_video_cache_empty)
+                // Right detail pane
+                AnimatedContent(
+                    targetState = activeSection,
+                    transitionSpec = {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(120))
                     },
-                    onClick = viewModel::clearVideoCache,
-                )
-            }
-
-            item(key = "clear-downloads") {
-                SettingsActionRow(
-                    title = stringResource(R.string.settings_clear_downloads),
-                    // Confirmed, unlike the two rows above it. Clearing history loses a list
-                    // that rebuilds itself by watching things; this deletes gigabytes that
-                    // have to be fetched again.
-                    onClick = { confirmClearDownloads = true },
-                )
-            }
-
-            // ------------------------------------------------------ updates
-            item(key = "updates-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_updates))
-            }
-
-            item(key = "auto-update") {
-                SettingsToggleRow(
-                    title = stringResource(R.string.settings_auto_check_updates),
-                    checked = settings.autoCheckUpdates,
-                    onCheckedChange = viewModel::setAutoCheckUpdates,
-                )
-            }
-
-            item(key = "update-row") {
-                UpdateCard(
-                    state = updateState,
-                    currentVersion = viewModel.currentVersion,
-                    onCheck = viewModel::checkForUpdates,
-                    onDownload = viewModel::downloadUpdate,
-                    onSkip = viewModel::skipUpdate,
-                    onDismiss = viewModel::dismissUpdateState,
-                )
-            }
-
-            item(key = "about-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_about))
-            }
-
-            item(key = "about") {
-                SettingsCard {
-                    Text(
-                        text = "WatchBox for Android",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = tokens.colors.textPrimary,
+                    label = "settings-detail",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                ) { section ->
+                    SettingsDetailPane(
+                        section = section,
+                        settings = settings,
+                        storageState = storageState,
+                        installedExtensions = installedExtensions,
+                        extensionUpdateCounts = extensionUpdateCounts,
+                        updatingExtensions = updatingExtensions,
+                        updateState = updateState,
+                        changelog = changelog,
+                        isTv = metrics.isTv,
+                        viewModel = viewModel,
+                        repoDraft = repoDraft,
+                        repoError = repoError,
+                        repoEditing = repoEditing,
+                        repoFieldFocus = repoFieldFocus,
+                        onRepoDraftChange = {
+                            repoDraft = it
+                            repoError = null
+                        },
+                        onRepoEditingChange = { repoEditing = it },
+                        onSubmitRepo = ::submitRepo,
+                        onClearRepos = {
+                            viewModel.resetRepos()
+                            repoDraft = ""
+                            repoError = null
+                        },
+                        onOpenExtensions = onOpenExtensions,
+                        onOpenExtensionSettings = onOpenExtensionSettings,
+                        onRequestClearDownloads = { confirmClearDownloads = true },
+                        onCreateCustomPalette = {
+                            editingPalette = null
+                            paletteEditorVisible = true
+                        },
+                        onEditCustomPalette = { palette ->
+                            editingPalette = palette
+                            paletteEditorVisible = true
+                        },
+                        contentPadding = PaddingValues(bottom = 24.dp + NavOverlayPadding),
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.textMuted,
-                    )
-
-                    // What changed, rather than what the app is.
-                    //
-                    // The description said the same thing on every build and was read once;
-                    // after an update the useful question is what moved. The licence
-                    // attribution now has its own group below, so About is version and
-                    // changelog only.
-                    if (changelog.isNotEmpty()) {
-                        Spacer(Modifier.height(14.dp))
-                        ChangelogList(entries = changelog)
-                    }
                 }
             }
+        } else {
+            // Compact phone layout: header + scrollable pill category strip + detail pane
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = padding)
+                        .padding(top = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        WbScreenHeader(
+                            title = stringResource(R.string.title_settings),
+                            modifier = Modifier.weight(1f),
+                        )
+                        VersionBadge(
+                            version = "v${BuildConfig.VERSION_NAME}",
+                            highlight = hasUpdate,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
 
-            // Kept in the app, not just the README.
-            //
-            // The design system is ported from GPL-3.0 code rather than merely inspired by
-            // it, which is why WatchBox is GPL-3.0 at all - and the GPL asks that those
-            // notices survive in what you ship. Dropping the only in-app attribution would
-            // save one line and put the licence in question, so it moved out of About
-            // instead of going away.
-            item(key = "licences-label") {
-                SettingsGroupLabel(stringResource(R.string.settings_licences))
-            }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = padding),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(SettingsSection.entries, key = { it.name }) { section ->
+                        CompactCategoryChip(
+                            section = section,
+                            selected = section == activeSection,
+                            showBadge = section == SettingsSection.ABOUT && hasUpdate,
+                            badgeCount = if (section == SettingsSection.EXTENSIONS) extensionUpdateTotal else 0,
+                            onClick = { viewModel.selectSection(section.name) },
+                        )
+                    }
+                }
 
-            item(key = "licences") {
-                SettingsCard {
-                    Text(
-                        text = stringResource(R.string.settings_licence_watchbox),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.colors.textMuted,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.settings_licence_nuvio),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.colors.textMuted,
+                Spacer(Modifier.height(12.dp))
+
+                AnimatedContent(
+                    targetState = activeSection,
+                    transitionSpec = {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                    },
+                    label = "settings-compact-detail",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) { section ->
+                    SettingsDetailPane(
+                        section = section,
+                        settings = settings,
+                        storageState = storageState,
+                        installedExtensions = installedExtensions,
+                        extensionUpdateCounts = extensionUpdateCounts,
+                        updatingExtensions = updatingExtensions,
+                        updateState = updateState,
+                        changelog = changelog,
+                        isTv = metrics.isTv,
+                        viewModel = viewModel,
+                        repoDraft = repoDraft,
+                        repoError = repoError,
+                        repoEditing = repoEditing,
+                        repoFieldFocus = repoFieldFocus,
+                        onRepoDraftChange = {
+                            repoDraft = it
+                            repoError = null
+                        },
+                        onRepoEditingChange = { repoEditing = it },
+                        onSubmitRepo = ::submitRepo,
+                        onClearRepos = {
+                            viewModel.resetRepos()
+                            repoDraft = ""
+                            repoError = null
+                        },
+                        onOpenExtensions = onOpenExtensions,
+                        onOpenExtensionSettings = onOpenExtensionSettings,
+                        onRequestClearDownloads = { confirmClearDownloads = true },
+                        onCreateCustomPalette = {
+                            editingPalette = null
+                            paletteEditorVisible = true
+                        },
+                        onEditCustomPalette = { palette ->
+                            editingPalette = palette
+                            paletteEditorVisible = true
+                        },
+                        contentPadding = PaddingValues(
+                            start = padding,
+                            end = padding,
+                            bottom = 24.dp + NavOverlayPadding,
+                        ),
+                        modifier = Modifier.tvInitialFocus(),
                     )
                 }
             }
         }
 
-        // Outside the list, so it is not disposed when its row scrolls away.
+        // Outside the list, so it is not disposed when switching tabs or scrolling.
         DownloadDeleteDialog(
             target = if (confirmClearDownloads) {
                 DownloadDeleteTarget(
@@ -758,181 +565,1047 @@ fun SettingsScreen(
             },
             onDismiss = { confirmClearDownloads = false },
         )
+
+        if (paletteEditorVisible) {
+            val activeSwatches = if (settings.theme == AppTheme.CUSTOM && settings.activeCustomPalette != null) {
+                settings.activeCustomPalette!!.swatches
+            } else {
+                settings.theme.swatches
+            }
+            CustomPaletteEditorDialog(
+                initial = editingPalette,
+                seedSwatches = activeSwatches,
+                onSave = { palette ->
+                    viewModel.saveCustomPalette(palette)
+                    paletteEditorVisible = false
+                    editingPalette = null
+                },
+                onDismiss = {
+                    paletteEditorVisible = false
+                    editingPalette = null
+                },
+            )
+        }
     }
 }
 
-/**
- * Recent release notes.
- *
- * Rendered as plain text rather than parsed markdown: the notes are written as prose with
- * the occasional dash list, and a partial markdown renderer would show stray markers on
- * anything it did not handle - worse than showing the text as written.
- *
- * Capped per entry. A release note can run to many paragraphs, and the point here is to see
- * what changed at a glance; the full text is a tap away on GitHub.
- */
+@UnstableApi
 @Composable
-private fun ChangelogList(entries: List<ReleaseNote>) {
+private fun SettingsDetailPane(
+    section: SettingsSection,
+    settings: AppSettings,
+    storageState: StorageUiState,
+    installedExtensions: List<Extension.Installed>,
+    extensionUpdateCounts: ExtensionUpdateCounts,
+    updatingExtensions: Set<String>,
+    updateState: UpdateUiState,
+    changelog: List<ReleaseNote>,
+    isTv: Boolean,
+    viewModel: SettingsViewModel,
+    repoDraft: String,
+    repoError: String?,
+    repoEditing: Boolean,
+    repoFieldFocus: FocusRequester,
+    onRepoDraftChange: (String) -> Unit,
+    onRepoEditingChange: (Boolean) -> Unit,
+    onSubmitRepo: () -> Unit,
+    onClearRepos: () -> Unit,
+    onOpenExtensions: (SourceCollection) -> Unit,
+    onOpenExtensionSettings: (Extension.Installed) -> Unit,
+    onRequestClearDownloads: () -> Unit,
+    onCreateCustomPalette: () -> Unit,
+    onEditCustomPalette: (CustomThemePalette) -> Unit,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
     val tokens = MaterialTheme.wb
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .widthIn(max = DETAIL_MAX_WIDTH),
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item(key = "section-hero-${section.name}") {
+            SectionHeroHeader(section = section)
+        }
+
+        when (section) {
+            SettingsSection.APPEARANCE -> {
+                item(key = "theme") {
+                    SettingsSectionCard(
+                        title = stringResource(R.string.settings_theme),
+                        subtitle = "Multi-color palettes inspired by Color Hunt — or build your own.",
+                        icon = Icons.Rounded.Palette,
+                    ) {
+                        PaletteGallerySection(
+                            activeTheme = settings.theme,
+                            customPalettes = settings.customPalettes,
+                            activeCustomPaletteId = settings.activeCustomPaletteId,
+                            onSelectPreset = viewModel::setTheme,
+                            onSelectCustom = { viewModel.selectCustomPalette(it.id) },
+                            onCreateCustom = onCreateCustomPalette,
+                            onEditCustom = onEditCustomPalette,
+                            onDeleteCustom = { viewModel.deleteCustomPalette(it.id) },
+                        )
+                    }
+                }
+
+                item(key = "scale") {
+                    SettingsSectionCard(
+                        title = stringResource(R.string.settings_display),
+                        subtitle = stringResource(R.string.settings_scale_summary),
+                        icon = Icons.Rounded.Tune,
+                    ) {
+                        ScaleSlider(
+                            label = stringResource(R.string.settings_ui_scale),
+                            value = settings.uiScale,
+                            range = UI_SCALE_MIN..UI_SCALE_MAX,
+                            onValueChange = viewModel::setUiScale,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        HorizontalDivider(thickness = 1.dp, color = tokens.colors.borderSubtle)
+                        Spacer(Modifier.height(14.dp))
+                        ScaleSlider(
+                            label = stringResource(R.string.settings_poster_scale),
+                            value = settings.posterScale,
+                            range = POSTER_SCALE_MIN..POSTER_SCALE_MAX,
+                            onValueChange = viewModel::setPosterScale,
+                        )
+                    }
+                }
+
+                item(key = "artwork") {
+                    SettingsSectionCard(
+                        title = stringResource(R.string.settings_artwork),
+                        subtitle = stringResource(R.string.settings_artwork_language_note),
+                        icon = Icons.Rounded.Image,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_artwork_language),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tokens.colors.textSecondary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        ArtworkLanguageRow(
+                            selected = settings.artworkLanguage,
+                            onSelect = viewModel::setArtworkLanguage,
+                        )
+                    }
+                }
+            }
+
+            SettingsSection.PLAYBACK -> {
+                item(key = "playback-group") {
+                    SettingsGroupCard {
+                        GroupedToggleRow(
+                            icon = Icons.Rounded.SkipNext,
+                            title = stringResource(R.string.settings_auto_next),
+                            checked = settings.autoPlayNext,
+                            onCheckedChange = viewModel::setAutoPlayNext,
+                        )
+                        InsetDivider()
+                        GroupedToggleRow(
+                            icon = Icons.Rounded.PictureInPictureAlt,
+                            title = stringResource(R.string.settings_background_play),
+                            summary = stringResource(R.string.settings_background_play_summary),
+                            checked = settings.backgroundPlayback,
+                            onCheckedChange = viewModel::setBackgroundPlayback,
+                        )
+                        InsetDivider()
+                        GroupedToggleRow(
+                            icon = Icons.Rounded.Movie,
+                            title = stringResource(R.string.settings_autoplay_trailers),
+                            summary = stringResource(R.string.settings_autoplay_trailers_summary),
+                            checked = settings.autoplayTrailers,
+                            onCheckedChange = viewModel::setAutoplayTrailers,
+                        )
+                        if (settings.autoplayTrailers) {
+                            InsetDivider()
+                            GroupedToggleRow(
+                                icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                                title = stringResource(R.string.settings_trailer_mute_button),
+                                summary = stringResource(R.string.settings_trailer_mute_button_summary),
+                                checked = settings.trailerMuteButton,
+                                onCheckedChange = viewModel::setTrailerMuteButton,
+                            )
+                        }
+                    }
+                }
+
+                item(key = "battery") {
+                    BatteryOptimizationCard()
+                }
+            }
+
+            SettingsSection.SUBTITLES -> {
+                item(key = "subtitles-style") {
+                    SettingsSectionCard(
+                        title = stringResource(R.string.settings_subtitles),
+                        icon = Icons.Rounded.Subtitles,
+                    ) {
+                        val style = settings.subtitleStyle()
+                        SubtitlePreview(style = style)
+
+                        Spacer(Modifier.height(16.dp))
+                        SubsectionLabel(stringResource(R.string.settings_subtitle_size))
+                        Spacer(Modifier.height(8.dp))
+                        SubtitleSizeRow(
+                            selected = style.size,
+                            onSelect = viewModel::setSubtitleSize,
+                        )
+
+                        Spacer(Modifier.height(16.dp))
+                        SubsectionLabel(stringResource(R.string.settings_subtitle_background))
+                        Spacer(Modifier.height(8.dp))
+                        SubtitleBackgroundColumn(
+                            selected = style.background,
+                            onSelect = viewModel::setSubtitleBackground,
+                        )
+
+                        if (style.usesEdge) {
+                            Spacer(Modifier.height(16.dp))
+                            SubsectionLabel(stringResource(R.string.settings_subtitle_edge_width))
+                            Spacer(Modifier.height(8.dp))
+                            SubtitleEdgeWidthRow(
+                                selected = style.edgeWidth,
+                                onSelect = viewModel::setSubtitleEdgeWidth,
+                            )
+                        }
+
+                        Spacer(Modifier.height(16.dp))
+                        SubsectionLabel(stringResource(R.string.settings_subtitle_color))
+                        Spacer(Modifier.height(8.dp))
+                        SubtitleColorRow(
+                            selected = style.textColor,
+                            onSelect = viewModel::setSubtitleTextColor,
+                        )
+
+                        Spacer(Modifier.height(16.dp))
+                        SubsectionLabel(stringResource(R.string.settings_subtitle_opacity))
+                        Spacer(Modifier.height(8.dp))
+                        SubtitleOpacityRow(
+                            selected = style.backgroundOpacity,
+                            onSelect = viewModel::setSubtitleBackgroundOpacity,
+                            enabled = style.background == SubtitleBackground.BACKGROUND ||
+                                style.background == SubtitleBackground.FULL_BACKGROUND,
+                        )
+                    }
+                }
+
+                item(key = "subtitle-bold") {
+                    SettingsGroupCard {
+                        GroupedToggleRow(
+                            icon = Icons.Rounded.FormatBold,
+                            title = stringResource(R.string.settings_subtitle_bold),
+                            checked = settings.subtitleBold,
+                            onCheckedChange = viewModel::setSubtitleBold,
+                        )
+                    }
+                }
+
+                item(key = "subtitle-online") {
+                    SettingsSectionCard(
+                        title = stringResource(R.string.settings_subtitle_online),
+                        subtitle = stringResource(R.string.settings_subtitle_sources_note),
+                        icon = Icons.Rounded.AutoAwesome,
+                    ) {
+                        SubsectionLabel(stringResource(R.string.settings_subtitle_sources))
+                        Spacer(Modifier.height(8.dp))
+                        SubtitleProviderRow(
+                            enabled = settings.subtitleProviders,
+                            onToggle = viewModel::toggleSubtitleProvider,
+                        )
+
+                        if (SubtitleProvider.OPEN_SUBTITLES_API in settings.subtitleProviders) {
+                            Spacer(Modifier.height(16.dp))
+                            HorizontalDivider(thickness = 1.dp, color = tokens.colors.borderSubtle)
+                            Spacer(Modifier.height(14.dp))
+                            SubtitleApiKeyField(
+                                saved = settings.subtitleApiKey,
+                                onSave = viewModel::setSubtitleApiKey,
+                            )
+                        }
+                    }
+                }
+            }
+
+            SettingsSection.EXTENSIONS -> {
+                val standardExtensions = installedExtensions.filterNot { it.isShortReels }
+                val shortReelsExtensions = installedExtensions.filter { it.isShortReels }
+                val standardUpdates = extensionUpdateCounts.standard
+                val shortReelsUpdates = extensionUpdateCounts.shortReels
+
+                item(key = "extensions-manager") {
+                    SettingsGroupCard {
+                        GroupedActionRow(
+                            icon = Icons.Rounded.LiveTv,
+                            title = stringResource(R.string.settings_extensions_tv_movie),
+                            summary = stringResource(R.string.settings_extensions_tv_movie_summary),
+                            trailingValue = when {
+                                standardExtensions.size == 1 -> stringResource(R.string.settings_extensions_count_one)
+                                standardExtensions.isNotEmpty() -> stringResource(
+                                    R.string.settings_extensions_count_many,
+                                    standardExtensions.size,
+                                )
+                                else -> null
+                            },
+                            badgeCount = standardUpdates,
+                            accent = true,
+                            onClick = { onOpenExtensions(SourceCollection.STANDARD) },
+                        )
+                        InsetDivider()
+                        GroupedActionRow(
+                            icon = Icons.Rounded.SmartDisplay,
+                            title = stringResource(R.string.settings_extensions_shorts),
+                            summary = stringResource(R.string.settings_extensions_shorts_summary),
+                            trailingValue = when {
+                                shortReelsExtensions.size == 1 -> stringResource(R.string.settings_extensions_count_one)
+                                shortReelsExtensions.isNotEmpty() -> stringResource(
+                                    R.string.settings_extensions_count_many,
+                                    shortReelsExtensions.size,
+                                )
+                                else -> null
+                            },
+                            badgeCount = shortReelsUpdates,
+                            accent = true,
+                            onClick = { onOpenExtensions(SourceCollection.SHORT_REELS) },
+                        )
+                    }
+                }
+
+                if (installedExtensions.isEmpty()) {
+                    item(key = "installed-extensions-empty") {
+                        SettingsSectionCard(
+                            title = stringResource(R.string.settings_extensions_installed),
+                            subtitle = stringResource(R.string.settings_extensions_installed_summary),
+                            icon = Icons.Rounded.Apps,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(tokens.colors.surface)
+                                    .padding(14.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_extensions_none_installed),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.colors.textMuted,
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                SettingsPillButton(
+                                    label = stringResource(R.string.settings_extensions_tv_movie),
+                                    icon = Icons.Rounded.LiveTv,
+                                    primary = true,
+                                    onClick = { onOpenExtensions(SourceCollection.STANDARD) },
+                                )
+                                SettingsPillButton(
+                                    label = stringResource(R.string.settings_extensions_shorts),
+                                    icon = Icons.Rounded.SmartDisplay,
+                                    onClick = { onOpenExtensions(SourceCollection.SHORT_REELS) },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    if (standardExtensions.isNotEmpty()) {
+                        item(key = "installed-extensions-standard") {
+                            SettingsSectionCard(
+                                title = stringResource(R.string.settings_extensions_installed_tv_movie),
+                                subtitle = stringResource(R.string.settings_extensions_installed_summary),
+                                icon = Icons.Rounded.LiveTv,
+                                trailingBadge = "${standardExtensions.size}",
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    standardExtensions.forEach { extension ->
+                                        InstalledExtensionSettingsRow(
+                                            extension = extension,
+                                            isUpdating = extension.pkgName in updatingExtensions,
+                                            onUpdate = { viewModel.updateExtension(extension) },
+                                            onOpenSettings = extension
+                                                .takeIf { it.hasConfigurableSources() }
+                                                ?.let { { onOpenExtensionSettings(it) } },
+                                            onUninstall = { viewModel.uninstallExtension(extension) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (shortReelsExtensions.isNotEmpty()) {
+                        item(key = "installed-extensions-shorts") {
+                            SettingsSectionCard(
+                                title = stringResource(R.string.settings_extensions_installed_shorts),
+                                subtitle = stringResource(R.string.settings_extensions_installed_summary),
+                                icon = Icons.Rounded.SmartDisplay,
+                                trailingBadge = "${shortReelsExtensions.size}",
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    shortReelsExtensions.forEach { extension ->
+                                        InstalledExtensionSettingsRow(
+                                            extension = extension,
+                                            isUpdating = extension.pkgName in updatingExtensions,
+                                            onUpdate = { viewModel.updateExtension(extension) },
+                                            onOpenSettings = extension
+                                                .takeIf { it.hasConfigurableSources() }
+                                                ?.let { { onOpenExtensionSettings(it) } },
+                                            onUninstall = { viewModel.uninstallExtension(extension) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "nsfw") {
+                    SettingsGroupCard {
+                        GroupedToggleRow(
+                            icon = Icons.Rounded.Visibility,
+                            title = stringResource(R.string.settings_nsfw),
+                            checked = settings.nsfwSourcesEnabled,
+                            onCheckedChange = viewModel::setNsfwEnabled,
+                        )
+                    }
+                }
+
+                item(key = "repos") {
+                    SettingsSectionCard(
+                        title = stringResource(R.string.settings_repos),
+                        subtitle = stringResource(R.string.settings_repos_summary),
+                        icon = Icons.Rounded.Extension,
+                        trailingBadge = if (settings.repos.isNotEmpty()) {
+                            "${settings.repos.count { it.enabled }}/${settings.repos.size}"
+                        } else {
+                            null
+                        },
+                    ) {
+                        if (settings.repos.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(tokens.colors.surface)
+                                    .padding(14.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_repos_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.colors.textMuted,
+                                )
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                settings.repos.forEach { repo ->
+                                    RepoRow(
+                                        repo = repo,
+                                        onToggle = { viewModel.setRepoEnabled(repo.url, it) },
+                                        onRemove = { viewModel.removeRepo(repo.url) },
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
+                        if (isTv && !repoEditing) {
+                            SettingsPillButton(
+                                label = repoDraft.ifBlank {
+                                    stringResource(R.string.settings_repos_hint)
+                                },
+                                icon = Icons.Rounded.Add,
+                                onClick = { onRepoEditingChange(true) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            OutlinedTextField(
+                                value = repoDraft,
+                                onValueChange = onRepoDraftChange,
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(R.string.settings_repos_hint),
+                                        color = tokens.colors.textMuted,
+                                    )
+                                },
+                                isError = repoError != null,
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = tokens.colors.surface,
+                                    unfocusedContainerColor = tokens.colors.surface,
+                                    focusedBorderColor = tokens.colors.accent,
+                                    unfocusedBorderColor = tokens.colors.borderSubtle,
+                                    focusedTextColor = tokens.colors.textPrimary,
+                                    unfocusedTextColor = tokens.colors.textPrimary,
+                                    cursorColor = tokens.colors.accent,
+                                ),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { onSubmitRepo() }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(repoFieldFocus),
+                            )
+
+                            LaunchedEffect(repoEditing) {
+                                if (repoEditing) {
+                                    runCatching { repoFieldFocus.requestFocus() }
+                                }
+                            }
+                        }
+
+                        repoError?.let { message ->
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.colors.danger,
+                            )
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingsPillButton(
+                                label = stringResource(R.string.settings_repos_add),
+                                icon = Icons.Rounded.Add,
+                                primary = true,
+                                onClick = onSubmitRepo,
+                            )
+                            if (settings.repos.isNotEmpty()) {
+                                SettingsPillButton(
+                                    label = stringResource(R.string.settings_repos_clear),
+                                    onClick = onClearRepos,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            SettingsSection.STORAGE -> {
+                item(key = "storage-usage") {
+                    StorageOverviewCard(
+                        state = storageState,
+                        onRequestClearDownloads = onRequestClearDownloads,
+                    )
+                }
+
+                item(key = "download-prefs") {
+                    SettingsGroupCard {
+                        GroupedToggleRow(
+                            icon = Icons.Rounded.Wifi,
+                            title = stringResource(R.string.settings_download_wifi_only),
+                            summary = stringResource(R.string.settings_download_wifi_only_summary),
+                            checked = settings.downloadWifiOnly,
+                            onCheckedChange = viewModel::setDownloadWifiOnly,
+                        )
+                    }
+                }
+
+                item(key = "download-concurrency") {
+                    DownloadConcurrencyCard(
+                        selected = settings.downloadConcurrency,
+                        onSelect = viewModel::setDownloadConcurrency,
+                    )
+                }
+
+                if (storageState.volumes.size > 1) {
+                    item(key = "download-volume") {
+                        DownloadVolumeCard(
+                            state = storageState,
+                            onSelect = viewModel::setDownloadVolume,
+                        )
+                    }
+                }
+
+                item(key = "cache-actions") {
+                    val emptyLabel = stringResource(R.string.settings_video_cache_empty)
+                    SettingsGroupCard {
+                        GroupedActionRow(
+                            icon = Icons.Rounded.Image,
+                            title = stringResource(R.string.settings_image_cache_clear),
+                            summary = stringResource(R.string.settings_image_cache_summary),
+                            trailingValue = if (storageState.imageCacheBytes > 0L) {
+                                formatBytes(storageState.imageCacheBytes)
+                            } else {
+                                emptyLabel
+                            },
+                            onClick = viewModel::clearImageCache,
+                        )
+                        InsetDivider()
+                        GroupedActionRow(
+                            icon = Icons.Rounded.Public,
+                            title = stringResource(R.string.settings_webview_cache_clear),
+                            summary = stringResource(R.string.settings_webview_cache_summary),
+                            trailingValue = if (storageState.webViewCacheBytes > 0L) {
+                                formatBytes(storageState.webViewCacheBytes)
+                            } else {
+                                emptyLabel
+                            },
+                            onClick = viewModel::clearWebViewCache,
+                        )
+                        InsetDivider()
+                        GroupedActionRow(
+                            icon = Icons.Rounded.CleaningServices,
+                            title = stringResource(R.string.settings_video_cache_clear),
+                            summary = stringResource(R.string.settings_video_cache_summary),
+                            trailingValue = if (storageState.videoCacheBytes > 0L) {
+                                formatBytes(storageState.videoCacheBytes)
+                            } else {
+                                emptyLabel
+                            },
+                            onClick = viewModel::clearVideoCache,
+                        )
+                        InsetDivider()
+                        GroupedActionRow(
+                            icon = Icons.Rounded.DeleteSweep,
+                            title = stringResource(R.string.settings_all_cache_clear),
+                            summary = stringResource(R.string.settings_all_cache_summary),
+                            trailingValue = if (storageState.totalCacheBytes > 0L) {
+                                formatBytes(storageState.totalCacheBytes)
+                            } else {
+                                emptyLabel
+                            },
+                            accent = true,
+                            onClick = viewModel::clearAllCache,
+                        )
+                    }
+                }
+
+                item(key = "cleanup-actions") {
+                    SettingsGroupCard {
+                        GroupedActionRow(
+                            icon = Icons.Rounded.History,
+                            title = stringResource(R.string.settings_clear_history),
+                            onClick = viewModel::clearHistory,
+                        )
+                        InsetDivider()
+                        GroupedActionRow(
+                            icon = Icons.Rounded.BookmarkRemove,
+                            title = stringResource(R.string.settings_clear_list),
+                            onClick = viewModel::clearWatchlist,
+                        )
+                        InsetDivider()
+                        GroupedActionRow(
+                            icon = Icons.Rounded.DeleteForever,
+                            title = stringResource(R.string.settings_clear_downloads),
+                            trailingValue = storageState.usedBytes.takeIf { it > 0L }?.let(::formatBytes),
+                            destructive = true,
+                            onClick = onRequestClearDownloads,
+                        )
+                    }
+                }
+            }
+
+            SettingsSection.ABOUT -> {
+                item(key = "about-hero") {
+                    AboutHeroCard(
+                        updateState = updateState,
+                        currentVersion = viewModel.currentVersion,
+                        onCheck = viewModel::checkForUpdates,
+                        onDownload = viewModel::downloadUpdate,
+                        onSkip = viewModel::skipUpdate,
+                        onDismiss = viewModel::dismissUpdateState,
+                    )
+                }
+
+                item(key = "auto-update") {
+                    SettingsGroupCard {
+                        GroupedToggleRow(
+                            icon = Icons.Rounded.SystemUpdate,
+                            title = stringResource(R.string.settings_auto_check_updates),
+                            checked = settings.autoCheckUpdates,
+                            onCheckedChange = viewModel::setAutoCheckUpdates,
+                        )
+                    }
+                }
+
+                if (changelog.isNotEmpty()) {
+                    item(key = "changelog") {
+                        SettingsSectionCard(
+                            title = stringResource(R.string.settings_whats_new),
+                            icon = Icons.Rounded.AutoAwesome,
+                        ) {
+                            ChangelogList(entries = changelog)
+                        }
+                    }
+                }
+
+                item(key = "licences") {
+                    SettingsSectionCard(
+                        title = stringResource(R.string.settings_licences),
+                        icon = Icons.Rounded.Gavel,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_licence_watchbox),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.colors.textSecondary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.settings_licence_nuvio),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.colors.textMuted,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ Navigation chrome
+
+@Composable
+private fun VersionBadge(version: String, highlight: Boolean) {
+    val tokens = MaterialTheme.wb
+    val bg = if (highlight) tokens.colors.accent.copy(alpha = 0.18f) else tokens.colors.surfaceCard
+    val textColor = if (highlight) tokens.colors.accent else tokens.colors.textMuted
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .border(
+                width = 1.dp,
+                color = if (highlight) tokens.colors.accent.copy(alpha = 0.45f) else tokens.colors.borderSubtle,
+                shape = RoundedCornerShape(8.dp),
+            )
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
         Text(
-            text = stringResource(R.string.settings_whats_new).uppercase(),
+            text = version,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = tokens.colors.textMuted,
+            color = textColor,
         )
+    }
+}
 
-        entries.forEach { entry ->
-            Column {
-                Text(
-                    text = entry.version,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = tokens.colors.accent,
+@Composable
+private fun UpdateCountBadge(
+    count: Int,
+    inverted: Boolean = false,
+) {
+    val tokens = MaterialTheme.wb
+    val text = if (count > 99) "99+" else count.toString()
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (inverted) tokens.colors.onAccent else tokens.colors.danger)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (inverted) tokens.colors.accent else Color.White,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun RailNavItem(
+    section: SettingsSection,
+    subtitle: String,
+    selected: Boolean,
+    showBadge: Boolean,
+    badgeCount: Int = 0,
+    onClick: () -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(16.dp)
+    val hasAlert = showBadge || badgeCount > 0
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .adaptiveFocus(interaction, shape, scale = false)
+            .clip(shape)
+            .background(
+                if (selected) tokens.colors.accent.copy(alpha = 0.14f) else Color.Transparent,
+            )
+            .then(
+                if (selected) {
+                    Modifier.border(1.dp, tokens.colors.accent.copy(alpha = 0.35f), shape)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(
+                    if (selected) tokens.colors.accent else tokens.colors.surfaceCard,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = section.icon,
+                contentDescription = null,
+                tint = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = stringResource(section.titleRes),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) tokens.colors.textPrimary else tokens.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (hasAlert) tokens.colors.accent else tokens.colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        when {
+            badgeCount > 0 -> UpdateCountBadge(count = badgeCount)
+            showBadge -> Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(tokens.colors.accent),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactCategoryChip(
+    section: SettingsSection,
+    selected: Boolean,
+    showBadge: Boolean,
+    badgeCount: Int = 0,
+    onClick: () -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(10.dp)
+
+    Row(
+        modifier = Modifier
+            .adaptiveFocus(interaction, shape, scale = false)
+            .clip(shape)
+            .background(if (selected) tokens.colors.accent else tokens.colors.surfaceCard)
+            .then(
+                if (selected) Modifier else Modifier.border(1.dp, tokens.colors.borderSubtle, shape),
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = section.icon,
+            contentDescription = null,
+            tint = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = stringResource(section.titleRes),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary,
+            maxLines = 1,
+        )
+        when {
+            badgeCount > 0 -> UpdateCountBadge(count = badgeCount, inverted = selected)
+            showBadge && !selected -> Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(tokens.colors.accent),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionHeroHeader(section: SettingsSection) {
+    val tokens = MaterialTheme.wb
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(tokens.colors.accent.copy(alpha = 0.16f))
+                .border(1.dp, tokens.colors.accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = section.icon,
+                contentDescription = null,
+                tint = tokens.colors.accent,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = stringResource(section.titleRes),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = tokens.colors.textPrimary,
+            )
+            Text(
+                text = stringResource(section.descRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.colors.textMuted,
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------ Cards & rows
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    icon: ImageVector,
+    subtitle: String? = null,
+    trailingBadge: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(tokens.colors.surfaceCard)
+            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .padding(18.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(tokens.colors.surfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tokens.colors.accent,
+                    modifier = Modifier.size(16.dp),
                 )
-
-                entry.notes.takeIf { it.isNotBlank() }?.let { notes ->
-                    Spacer(Modifier.height(3.dp))
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = tokens.colors.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            if (trailingBadge != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(tokens.colors.surfaceElevated)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                ) {
                     Text(
-                        text = notes,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.colors.textMuted,
-                        maxLines = CHANGELOG_LINES_PER_ENTRY,
-                        overflow = TextOverflow.Ellipsis,
+                        text = trailingBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = tokens.colors.textSecondary,
                     )
                 }
             }
         }
+        if (subtitle != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.colors.textMuted,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        content()
     }
 }
 
-/** Enough to convey what a release did without the card dominating the screen. */
-private const val CHANGELOG_LINES_PER_ENTRY = 6
-
 @Composable
-private fun SettingsGroupLabel(text: String) {
-    Text(
-        text = text.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.wb.colors.textMuted,
-        modifier = Modifier.padding(top = 10.dp, start = 4.dp),
-    )
-}
-
-@Composable
-private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
     val tokens = MaterialTheme.wb
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .background(tokens.colors.surfaceCard)
-            .padding(16.dp),
+            .border(1.dp, tokens.colors.borderSubtle, shape),
         content = content,
     )
 }
 
-/**
- * Background-activity status, plus a way to change it.
- *
- * Not a stored setting: the value belongs to the system, so it is read live and re-read every
- * time this screen resumes. A cached copy would show whatever was true when the screen was
- * first opened, which is exactly the moment before the user goes off to change it.
- *
- * The row's action depends on the current state, because Android's own APIs are asymmetric:
- * there is a dialog for asking, but no dialog for giving it back, so revoking has to go through
- * the system settings list.
- */
 @Composable
-private fun BatteryOptimizationRow() {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val tokens = MaterialTheme.wb
-
-    var exempt by remember { mutableStateOf(BatteryOptimization.isExempt(context)) }
-    var unavailable by remember { mutableStateOf(false) }
-
-    // Re-read on resume, which is when the user comes back from the system screen or the
-    // permission dialog. Neither reports its result to us: the dialog's result code says
-    // whether it was shown, not what was chosen.
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                exempt = BatteryOptimization.isExempt(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    Column {
-        SettingsCard {
-            Text(
-                text = stringResource(R.string.settings_battery),
-                style = MaterialTheme.typography.titleMedium,
-                color = tokens.colors.textPrimary,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                // States the consequence, not the setting's name. "Restricted" alone does not
-                // tell anyone why they should care, and this row exists for people whose cast
-                // stalled without an error.
-                text = if (exempt) {
-                    stringResource(R.string.settings_battery_unrestricted)
-                } else {
-                    stringResource(R.string.settings_battery_restricted)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.colors.textMuted,
-            )
-
-            if (unavailable) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.settings_battery_unavailable),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.colors.textMuted,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        SettingsActionRow(
-            title = if (exempt) {
-                stringResource(R.string.settings_battery_manage)
-            } else {
-                stringResource(R.string.settings_battery_allow)
-            },
-            onClick = {
-                val launched = when (batteryActionFor(exempt)) {
-                    // Already exempt: the only remaining action is revoking, which Android
-                    // permits only from its own settings list.
-                    BatteryAction.MANAGE -> BatteryOptimization.openSettings(context)
-
-                    // Falls back to the settings list when the dialog is missing, which is the
-                    // case on television builds.
-                    BatteryAction.REQUEST -> BatteryOptimization.requestExemption(context) ||
-                        BatteryOptimization.openSettings(context)
-                }
-                unavailable = !launched
-            },
-        )
-    }
+private fun InsetDivider() {
+    HorizontalDivider(
+        thickness = 1.dp,
+        color = MaterialTheme.wb.colors.borderSubtle,
+        modifier = Modifier.padding(start = 60.dp, end = 16.dp),
+    )
 }
 
 @Composable
-private fun SettingsToggleRow(
+private fun SubsectionLabel(text: String) {
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.wb.colors.textMuted,
+    )
+}
+
+@Composable
+private fun GroupedToggleRow(
+    icon: ImageVector,
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    /**
-     * Optional second line, for a setting whose consequence is not guessable from its name.
-     *
-     * Defaulted so the existing rows are unaffected: most of them describe themselves, and a
-     * summary on every row would be noise rather than help.
-     */
     summary: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -940,21 +1613,36 @@ private fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .adaptiveFocus(interaction, RoundedCornerShape(16.dp), scale = false)
-            .clip(RoundedCornerShape(16.dp))
-            .background(tokens.colors.surfaceCard)
+            .adaptiveFocus(interaction, RoundedCornerShape(14.dp), scale = false)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
             ) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (checked) tokens.colors.accent.copy(alpha = 0.14f) else tokens.colors.surfaceElevated,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (checked) tokens.colors.accent else tokens.colors.textMuted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
                 color = tokens.colors.textPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -982,15 +1670,33 @@ private fun SettingsToggleRow(
 }
 
 @Composable
-private fun SettingsActionRow(title: String, onClick: () -> Unit, subtitle: String? = null) {
+private fun GroupedActionRow(
+    icon: ImageVector,
+    title: String,
+    onClick: () -> Unit,
+    summary: String? = null,
+    trailingValue: String? = null,
+    badgeCount: Int = 0,
+    accent: Boolean = false,
+    destructive: Boolean = false,
+) {
     val interaction = remember { MutableInteractionSource() }
     val tokens = MaterialTheme.wb
+    val iconTint = when {
+        destructive -> tokens.colors.danger
+        accent -> tokens.colors.accent
+        else -> tokens.colors.textSecondary
+    }
+    val iconBg = when {
+        destructive -> tokens.colors.danger.copy(alpha = 0.14f)
+        accent -> tokens.colors.accent.copy(alpha = 0.14f)
+        else -> tokens.colors.surfaceElevated
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .adaptiveFocus(interaction, RoundedCornerShape(16.dp), scale = false)
-            .clip(RoundedCornerShape(16.dp))
-            .background(tokens.colors.surfaceCard)
+            .adaptiveFocus(interaction, RoundedCornerShape(14.dp), scale = false)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -998,95 +1704,448 @@ private fun SettingsActionRow(title: String, onClick: () -> Unit, subtitle: Stri
             )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = tokens.colors.textPrimary,
-            modifier = Modifier.weight(1f),
-        )
-        subtitle?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.textMuted,
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp),
             )
         }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = when {
+                    destructive -> tokens.colors.danger
+                    accent -> tokens.colors.accent
+                    else -> tokens.colors.textPrimary
+                },
+            )
+            if (summary != null) {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.colors.textMuted,
+                )
+            }
+        }
+        if (badgeCount > 0) {
+            UpdateCountBadge(count = badgeCount)
+        } else if (trailingValue != null) {
+            Text(
+                text = trailingValue,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (accent) tokens.colors.accent else tokens.colors.textMuted,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = tokens.colors.textMuted,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
 @Composable
-private fun SettingsTextAction(
+private fun SettingsPillButton(
     label: String,
     onClick: () -> Unit,
-    /** Set when focus should land here, e.g. Update once a check finds one. */
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    primary: Boolean = false,
     focusRequester: FocusRequester? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val tokens = MaterialTheme.wb
-    Box(
-        modifier = Modifier
+    val shape = RoundedCornerShape(10.dp)
+    val fill = if (primary) tokens.colors.accent else tokens.colors.surfaceElevated
+    val contentColor = if (primary) tokens.colors.onAccent else tokens.colors.textPrimary
+
+    Row(
+        modifier = modifier
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .adaptiveFocus(interaction, RoundedCornerShape(12.dp), scale = false)
-            .clip(RoundedCornerShape(12.dp))
-            .background(tokens.colors.surface)
+            .adaptiveFocus(interaction, shape, scale = false)
+            .clip(shape)
+            .background(fill)
+            .then(
+                if (primary) Modifier else Modifier.border(1.dp, tokens.colors.borderDefault, shape),
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
             .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp),
+            )
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = tokens.colors.textSecondary,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-/** A colour dot per accent palette. */
-@Composable
-private fun ThemeSwatch(
-    theme: AppTheme,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val tokens = MaterialTheme.wb
-    val accent = Color(paletteForPreview(theme).secondary)
+// ------------------------------------------------------------ Rich section cards
 
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .adaptiveFocus(interaction, RoundedCornerShape(999.dp), scale = false)
-            .clip(CircleShape)
-            .background(accent)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onClick,
+@Composable
+private fun BatteryOptimizationCard() {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val tokens = MaterialTheme.wb
+
+    var exempt by remember { mutableStateOf(BatteryOptimization.isExempt(context)) }
+    var unavailable by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                exempt = BatteryOptimization.isExempt(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val badgeColor = if (exempt) tokens.colors.success else tokens.colors.warning
+
+    SettingsSectionCard(
+        title = stringResource(R.string.settings_battery),
+        icon = Icons.Rounded.BatteryChargingFull,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(badgeColor.copy(alpha = 0.16f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (exempt) {
+                            R.string.settings_battery_badge_ok
+                        } else {
+                            R.string.settings_battery_badge_restricted
+                        },
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = badgeColor,
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = if (exempt) {
+                stringResource(R.string.settings_battery_unrestricted)
+            } else {
+                stringResource(R.string.settings_battery_restricted)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.colors.textMuted,
+        )
+        if (unavailable) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.settings_battery_unavailable),
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.colors.danger,
             )
-            .then(
-                if (selected) {
-                    Modifier.border(3.dp, tokens.colors.textPrimary, CircleShape)
-                } else {
-                    Modifier
-                },
-            ),
-    )
+        }
+        Spacer(Modifier.height(14.dp))
+        SettingsPillButton(
+            label = if (exempt) {
+                stringResource(R.string.settings_battery_manage)
+            } else {
+                stringResource(R.string.settings_battery_allow)
+            },
+            primary = !exempt,
+            onClick = {
+                val launched = when (batteryActionFor(exempt)) {
+                    BatteryAction.MANAGE -> BatteryOptimization.openSettings(context)
+                    BatteryAction.REQUEST -> BatteryOptimization.requestExemption(context) ||
+                        BatteryOptimization.openSettings(context)
+                }
+                unavailable = !launched
+            },
+        )
+    }
 }
 
-/**
- * Update row.
- *
- * Collapses to a single tappable row most of the time and only expands when
- * there is something to act on. Release notes are shown before downloading so a
- * user is never asked to install something unexplained.
- */
 @Composable
-private fun UpdateCard(
-    state: UpdateUiState,
+private fun StorageOverviewCard(
+    state: StorageUiState,
+    onRequestClearDownloads: () -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val deleteInteraction = remember { MutableInteractionSource() }
+    val appUsedBytes = state.usedBytes + state.totalCacheBytes
+    val volumeTotal = state.selectedVolumeTotalBytes
+        .coerceAtLeast(appUsedBytes + state.freeBytes)
+        .coerceAtLeast(1L)
+    val otherUsedBytes = (volumeTotal - state.freeBytes - appUsedBytes).coerceAtLeast(0L)
+
+    // Guarantee a visible minimum slice for any non-zero category so megabyte-scale downloads
+    // or cache do not vanish on 128-512 GB devices.
+    val downloadsWeight = if (state.usedBytes > 0L) {
+        (state.usedBytes.toFloat() / volumeTotal.toFloat()).coerceAtLeast(0.05f)
+    } else {
+        0f
+    }
+    val cacheWeight = if (state.totalCacheBytes > 0L) {
+        (state.totalCacheBytes.toFloat() / volumeTotal.toFloat()).coerceAtLeast(0.05f)
+    } else {
+        0f
+    }
+    val otherWeight = if (otherUsedBytes > 0L) {
+        (otherUsedBytes.toFloat() / volumeTotal.toFloat()).coerceAtLeast(0.03f)
+    } else {
+        0f
+    }
+    val freeWeight = if (state.freeBytes > 0L) {
+        (state.freeBytes.toFloat() / volumeTotal.toFloat()).coerceAtLeast(0.04f)
+    } else {
+        0f
+    }
+
+    SettingsSectionCard(
+        title = stringResource(R.string.settings_storage_used),
+        icon = Icons.Rounded.SdStorage,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            StorageStatTile(
+                label = stringResource(R.string.settings_storage_downloads_label),
+                value = formatBytes(state.usedBytes),
+                dotColor = tokens.colors.accent,
+                modifier = Modifier.weight(1f),
+            )
+            StorageStatTile(
+                label = stringResource(R.string.settings_storage_cache_label),
+                value = formatBytes(state.totalCacheBytes),
+                dotColor = tokens.colors.info,
+                modifier = Modifier.weight(1f),
+            )
+            StorageStatTile(
+                label = stringResource(R.string.settings_storage_free_label),
+                value = formatBytes(state.freeBytes),
+                dotColor = tokens.colors.textMuted,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Segmented capacity bar: Downloads (accent) + Cache (info) + Other device usage (slate) + Free track.
+        val barShape = RoundedCornerShape(5.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .clip(barShape)
+                .background(tokens.colors.surface)
+                .border(1.dp, tokens.colors.borderSubtle, barShape),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (downloadsWeight > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .weight(downloadsWeight)
+                        .background(tokens.colors.accent),
+                )
+            }
+            if (cacheWeight > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .weight(cacheWeight)
+                        .background(tokens.colors.info),
+                )
+            }
+            if (otherWeight > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .weight(otherWeight)
+                        .background(tokens.colors.textMuted.copy(alpha = 0.42f)),
+                )
+            }
+            if (freeWeight > 0f) {
+                Spacer(modifier = Modifier.weight(freeWeight))
+            }
+        }
+
+        if (otherUsedBytes > 0L || state.selectedVolumeTotalBytes > 0L) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                if (otherUsedBytes > 0L) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(tokens.colors.textMuted.copy(alpha = 0.55f)),
+                        )
+                        Text(
+                            text = "System & apps · ${formatBytes(otherUsedBytes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (state.selectedVolumeTotalBytes > 0L) {
+                    Text(
+                        text = "${formatBytes(state.freeBytes)} / ${formatBytes(state.selectedVolumeTotalBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.colors.textMuted,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        val deleteShape = RoundedCornerShape(12.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .adaptiveFocus(deleteInteraction, deleteShape, scale = false)
+                .clip(deleteShape)
+                .background(tokens.colors.danger.copy(alpha = 0.12f))
+                .border(1.dp, tokens.colors.danger.copy(alpha = 0.34f), deleteShape)
+                .clickable(
+                    interactionSource = deleteInteraction,
+                    indication = LocalIndication.current,
+                    onClick = onRequestClearDownloads,
+                )
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteForever,
+                contentDescription = null,
+                tint = tokens.colors.danger,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = stringResource(R.string.settings_clear_downloads),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = tokens.colors.danger,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (state.usedBytes > 0L) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(tokens.colors.danger.copy(alpha = 0.18f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = formatBytes(state.usedBytes),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tokens.colors.danger,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorageStatTile(
+    label: String,
+    value: String,
+    dotColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(tokens.colors.surface)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(dotColor),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = tokens.colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun AboutHeroCard(
+    updateState: UpdateUiState,
     currentVersion: String,
     onCheck: () -> Unit,
     onDownload: (AppUpdate) -> Unit,
@@ -1094,127 +2153,399 @@ private fun UpdateCard(
     onDismiss: () -> Unit,
 ) {
     val tokens = MaterialTheme.wb
+    val shape = RoundedCornerShape(20.dp)
 
-    when (state) {
-        is UpdateUiState.Available -> SettingsCard {
-            Text(
-                text = stringResource(R.string.update_available, state.update.versionName),
-                style = MaterialTheme.typography.titleMedium,
-                color = tokens.colors.accent,
-                fontWeight = FontWeight.SemiBold,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        tokens.colors.accent.copy(alpha = 0.20f),
+                        tokens.colors.surfaceCard,
+                    ),
+                ),
             )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "Installed: $currentVersion · ${state.update.apkSizeBytes.asMegabytes()}",
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.colors.textMuted,
+            .border(1.dp, tokens.colors.accent.copy(alpha = 0.28f), shape)
+            .padding(20.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_watchbox_brand),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(56.dp),
             )
-
-            state.update.releaseNotes.takeIf { it.isNotBlank() }?.let { notes ->
-                Spacer(Modifier.height(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.update_notes),
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "WatchBox",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.colors.textPrimary,
+                )
+                Text(
+                    text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.bodySmall,
                     color = tokens.colors.textSecondary,
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.colors.textMuted,
-                    maxLines = 8,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
+        }
 
-            Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(16.dp))
+        HorizontalDivider(thickness = 1.dp, color = tokens.colors.borderSubtle)
+        Spacer(Modifier.height(14.dp))
 
-            // Focus moves to Update when a check finds one.
-            //
-            // The check is started from the row above, which then reports its result in a
-            // card that appears below - so on a remote the focused element is the button
-            // the user just pressed, and the new choice is somewhere off in a direction
-            // they have to guess. Landing on Update makes the next press act on the
-            // answer.
-            //
-            // Focus-driven only: on touch the buttons are simply visible, and stealing
-            // focus there would pop the keyboard-less highlight onto something the user
-            // did not reach for.
-            val downloadFocus = remember { FocusRequester() }
-            val isFocusDriven = LocalLayoutMetrics.current.isFocusDriven
+        when (updateState) {
+            is UpdateUiState.Available -> {
+                Text(
+                    text = stringResource(R.string.update_available, updateState.update.versionName),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.colors.accent,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Installed: $currentVersion · ${updateState.update.apkSizeBytes.asMegabytes()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.colors.textMuted,
+                )
 
-            LaunchedEffect(state.update.versionName) {
-                if (!isFocusDriven) return@LaunchedEffect
-                repeat(UPDATE_FOCUS_ATTEMPTS) {
-                    withFrameNanos { }
-                    runCatching { downloadFocus.requestFocus() }
-                    delay(UPDATE_FOCUS_RETRY_MS)
+                updateState.update.releaseNotes.takeIf { it.isNotBlank() }?.let { notes ->
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = notes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.colors.textSecondary,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                val downloadFocus = remember { FocusRequester() }
+                val isFocusDriven = LocalLayoutMetrics.current.isFocusDriven
+                LaunchedEffect(updateState.update.versionName) {
+                    if (!isFocusDriven) return@LaunchedEffect
+                    repeat(UPDATE_FOCUS_ATTEMPTS) {
+                        withFrameNanos { }
+                        runCatching { downloadFocus.requestFocus() }
+                        delay(UPDATE_FOCUS_RETRY_MS)
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SettingsPillButton(
+                        label = stringResource(R.string.update_download),
+                        icon = Icons.Rounded.CloudDownload,
+                        primary = true,
+                        onClick = { onDownload(updateState.update) },
+                        focusRequester = downloadFocus,
+                    )
+                    SettingsPillButton(
+                        label = stringResource(R.string.update_skip),
+                        onClick = { onSkip(updateState.update) },
+                    )
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsTextAction(
-                    label = stringResource(R.string.update_download),
-                    onClick = { onDownload(state.update) },
-                    focusRequester = downloadFocus,
+            is UpdateUiState.Downloading -> {
+                Text(
+                    text = stringResource(R.string.update_downloading, updateState.percent),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = tokens.colors.textPrimary,
                 )
-                SettingsTextAction(
-                    label = stringResource(R.string.update_skip),
-                    onClick = { onSkip(state.update) },
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    progress = { updateState.percent / 100f },
+                    color = tokens.colors.accent,
+                    trackColor = tokens.colors.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                )
+            }
+
+            UpdateUiState.Launching -> {
+                Text(
+                    text = stringResource(R.string.update_launching),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.colors.textSecondary,
+                )
+            }
+
+            UpdateUiState.Checking -> {
+                Text(
+                    text = stringResource(R.string.update_checking),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.colors.textSecondary,
+                )
+            }
+
+            UpdateUiState.UpToDate -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.update_up_to_date),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.colors.success,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SettingsPillButton(
+                        label = stringResource(R.string.settings_check_now),
+                        icon = Icons.Rounded.Cached,
+                        onClick = onDismiss,
+                    )
+                }
+            }
+
+            is UpdateUiState.Failed -> {
+                Text(
+                    text = stringResource(R.string.update_failed, updateState.message),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.colors.danger,
+                )
+                Spacer(Modifier.height(10.dp))
+                SettingsPillButton(
+                    label = stringResource(R.string.settings_check_now),
+                    icon = Icons.Rounded.Cached,
+                    onClick = onCheck,
+                )
+            }
+
+            UpdateUiState.Idle -> {
+                SettingsPillButton(
+                    label = stringResource(R.string.settings_check_now),
+                    icon = Icons.Rounded.Cached,
+                    primary = true,
+                    onClick = onCheck,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChangelogList(entries: List<ReleaseNote>) {
+    val tokens = MaterialTheme.wb
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        entries.forEachIndexed { index, entry ->
+            if (index > 0) {
+                HorizontalDivider(thickness = 1.dp, color = tokens.colors.borderSubtle)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(tokens.colors.accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = entry.version,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.colors.accent,
+                    )
+                }
+
+                entry.notes.takeIf { it.isNotBlank() }?.let { notes ->
+                    Text(
+                        text = notes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.colors.textSecondary,
+                        maxLines = CHANGELOG_LINES_PER_ENTRY,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstalledExtensionSettingsRow(
+    extension: Extension.Installed,
+    isUpdating: Boolean,
+    onUpdate: () -> Unit,
+    onOpenSettings: (() -> Unit)?,
+    onUninstall: () -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val updateInteraction = remember { MutableInteractionSource() }
+    val settingsInteraction = remember { MutableInteractionSource() }
+    val deleteInteraction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(14.dp)
+    val meta = remember(extension) {
+        buildString {
+            append("v${extension.versionName}")
+            if (extension.lang.isNotBlank()) append(" · ${extension.lang.uppercase()}")
+            append(" · ${extension.sources.size} source")
+            if (extension.sources.size != 1) append("s")
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(tokens.colors.surface)
+            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tokens.colors.surfaceCard),
+            contentAlignment = Alignment.Center,
+        ) {
+            ExtensionIconSlot(
+                drawable = extension.icon,
+                iconUrl = null,
+                modifier = Modifier.size(32.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = extension.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = tokens.colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (extension.hasUpdate) {
+            val updatePillShape = RoundedCornerShape(10.dp)
+            Row(
+                modifier = Modifier
+                    .adaptiveFocus(updateInteraction, updatePillShape, scale = false)
+                    .clip(updatePillShape)
+                    .background(tokens.colors.accent)
+                    .clickable(
+                        enabled = !isUpdating,
+                        interactionSource = updateInteraction,
+                        indication = LocalIndication.current,
+                        onClick = onUpdate,
+                    )
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (isUpdating) {
+                    CircularProgressIndicator(
+                        color = tokens.colors.onAccent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(13.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudDownload,
+                        contentDescription = stringResource(R.string.extensions_update),
+                        tint = tokens.colors.onAccent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.settings_extensions_update_available),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.colors.onAccent,
                 )
             }
         }
 
-        is UpdateUiState.Downloading -> SettingsCard {
+        if (onOpenSettings != null) {
+            val pillShape = RoundedCornerShape(10.dp)
+            Row(
+                modifier = Modifier
+                    .adaptiveFocus(settingsInteraction, pillShape, scale = false)
+                    .clip(pillShape)
+                    .background(tokens.colors.accent.copy(alpha = 0.14f))
+                    .border(
+                        width = 1.dp,
+                        color = tokens.colors.accent.copy(alpha = 0.35f),
+                        shape = pillShape,
+                    )
+                    .clickable(
+                        interactionSource = settingsInteraction,
+                        indication = LocalIndication.current,
+                        onClick = onOpenSettings,
+                    )
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = stringResource(R.string.extensions_settings),
+                    tint = tokens.colors.accent,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = stringResource(R.string.settings_extensions_configure),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.colors.accent,
+                )
+            }
+        } else {
             Text(
-                text = stringResource(R.string.update_downloading, state.percent),
-                style = MaterialTheme.typography.titleMedium,
-                color = tokens.colors.textPrimary,
-            )
-            Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { state.percent / 100f },
-                color = tokens.colors.accent,
-                trackColor = tokens.colors.surface,
-                modifier = Modifier.fillMaxWidth(),
+                text = stringResource(R.string.settings_extensions_no_prefs),
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.colors.textMuted,
             )
         }
 
-        UpdateUiState.Launching -> SettingsActionRow(
-            title = stringResource(R.string.update_launching),
-            onClick = {},
-        )
-
-        UpdateUiState.Checking -> SettingsActionRow(
-            title = stringResource(R.string.update_checking),
-            onClick = {},
-        )
-
-        UpdateUiState.UpToDate -> SettingsActionRow(
-            title = stringResource(R.string.update_up_to_date),
-            onClick = onDismiss,
-        )
-
-        is UpdateUiState.Failed -> SettingsActionRow(
-            title = stringResource(R.string.update_failed, state.message),
-            onClick = onCheck,
-        )
-
-        UpdateUiState.Idle -> SettingsActionRow(
-            title = stringResource(R.string.settings_check_now),
-            onClick = onCheck,
-        )
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .adaptiveFocus(deleteInteraction, RoundedCornerShape(10.dp), scale = false)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tokens.colors.danger.copy(alpha = 0.12f))
+                .border(1.dp, tokens.colors.danger.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                .clickable(
+                    interactionSource = deleteInteraction,
+                    indication = LocalIndication.current,
+                    onClick = onUninstall,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Delete,
+                contentDescription = stringResource(R.string.extensions_uninstall),
+                tint = tokens.colors.danger,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 
-private fun Long.asMegabytes(): String = "%.1f MB".format(this / 1024.0 / 1024.0)
-
-/**
- * One configured repository: name, enable switch, and removal.
- *
- * The full URL is shown beneath the derived name because two repositories can
- * share an owner, and the URL is the only thing that truly distinguishes them.
- */
 @Composable
 private fun RepoRow(
     repo: ExtensionRepo,
@@ -1223,21 +2554,29 @@ private fun RepoRow(
 ) {
     val removeInteraction = remember { MutableInteractionSource() }
     val tokens = MaterialTheme.wb
+    val shape = RoundedCornerShape(14.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(tokens.colors.surface)
+            .border(1.dp, tokens.colors.borderSubtle, shape)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(if (repo.enabled) tokens.colors.success else tokens.colors.textDisabled),
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = repo.displayName,
-                style = MaterialTheme.typography.bodyLarge,
-                // Dimmed when disabled, so the list reads at a glance.
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
                 color = if (repo.enabled) {
                     tokens.colors.textPrimary
                 } else {
@@ -1268,9 +2607,10 @@ private fun RepoRow(
 
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(34.dp)
                 .adaptiveFocus(removeInteraction, RoundedCornerShape(10.dp), scale = false)
                 .clip(RoundedCornerShape(10.dp))
+                .background(tokens.colors.surfaceElevated)
                 .clickable(
                     interactionSource = removeInteraction,
                     indication = LocalIndication.current,
@@ -1282,149 +2622,55 @@ private fun RepoRow(
                 imageVector = Icons.Rounded.Delete,
                 contentDescription = stringResource(R.string.settings_repos_remove),
                 tint = tokens.colors.textMuted,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
     }
 }
 
-/**
- * Cheap sanity check for a pasted repository URL.
- *
- * Deliberately not strict validation - only a scheme and a host are required.
- * Rejecting anything more adventurous would block self-hosted repos on odd ports
- * or LAN addresses, and the real verification is whether the index fetch succeeds.
- */
-private fun String.looksLikeHttpUrl(): Boolean {
-    val trimmed = trim()
-    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return false
-
-    val host = trimmed.substringAfter("://").substringBefore('/')
-    return host.isNotBlank() && host.contains('.')
-}
-
-/** Matches the focus retries elsewhere: requestFocus succeeds before a node exists. */
-private const val UPDATE_FOCUS_ATTEMPTS = 12
-private const val UPDATE_FOCUS_RETRY_MS = 60L
-
-/**
- * Disk usage for downloads.
- *
- * A card rather than a value row, following the battery row's pattern: the figures are
- * measured from the filesystem rather than stored, so this reports a fact about the device
- * instead of a preference, and that reads better as a statement than as a settable row.
- */
-@Composable
-private fun StorageUsageCard(state: StorageUiState) {
-    val tokens = MaterialTheme.wb
-
-    SettingsCard {
-        Text(
-            text = stringResource(R.string.settings_storage_used),
-            style = MaterialTheme.typography.titleMedium,
-            color = tokens.colors.textPrimary,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = formatBytes(state.usedBytes),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = tokens.colors.accent,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = stringResource(
-                R.string.settings_storage_free,
-                formatBytes(state.freeBytes),
-            ),
-            style = MaterialTheme.typography.labelSmall,
-            color = tokens.colors.textMuted,
-        )
-    }
-}
-
-/**
- * Which volume downloads are written to.
- *
- * Shown only where the device has more than one. Changing it does not move what is already
- * downloaded: moving gigabytes silently would be worse than leaving them, and a download on
- * the other volume is still listed and still plays as long as that volume is mounted.
- */
 @Composable
 private fun DownloadVolumeCard(
     state: StorageUiState,
     onSelect: (String) -> Unit,
 ) {
-    val tokens = MaterialTheme.wb
-
-    SettingsCard {
-        Text(
-            text = stringResource(R.string.settings_download_location),
-            style = MaterialTheme.typography.titleMedium,
-            color = tokens.colors.textPrimary,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = stringResource(R.string.settings_download_location_summary),
-            style = MaterialTheme.typography.labelSmall,
-            color = tokens.colors.textMuted,
-        )
-        Spacer(Modifier.height(10.dp))
-
-        state.volumes.forEach { volume ->
-            val name = stringResource(
-                if (volume.isRemovable) {
-                    R.string.settings_volume_removable
-                } else {
-                    R.string.settings_volume_internal
-                },
-                formatBytes(volume.freeBytes),
-            )
-
-            // The tick marks the current choice in the label rather than through a variant of
-            // the button: SettingsTextAction has one appearance, and giving it a selected
-            // state for this one caller would change every other use of it.
-            SettingsTextAction(
-                label = if (volume.id == state.selectedVolume) "✓  $name" else name,
-                onClick = { onSelect(volume.id) },
-            )
-            Spacer(Modifier.height(6.dp))
+    SettingsSectionCard(
+        title = stringResource(R.string.settings_download_location),
+        subtitle = stringResource(R.string.settings_download_location_summary),
+        icon = Icons.Rounded.SdStorage,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.volumes.forEach { volume ->
+                val selected = volume.id == state.selectedVolume
+                val name = stringResource(
+                    if (volume.isRemovable) {
+                        R.string.settings_volume_removable
+                    } else {
+                        R.string.settings_volume_internal
+                    },
+                    formatBytes(volume.freeBytes),
+                )
+                SettingsPillButton(
+                    label = name,
+                    icon = if (selected) Icons.Rounded.Check else null,
+                    primary = selected,
+                    onClick = { onSelect(volume.id) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
 
-/**
- * How many episodes download at once.
- *
- * Chips rather than a slider, matching the subtitle size and provider rows: the range is five
- * discrete values, and a slider over five stops is harder to hit precisely than five targets -
- * particularly with a D-pad, where a slider needs held presses and a chip needs one.
- *
- * The summary says what raising it actually costs, because "more at once" reads as unambiguously
- * better and it is not: past a couple of downloads a home connection is the limit, and
- * everything slows together rather than anything finishing sooner.
- */
 @Composable
 private fun DownloadConcurrencyCard(
     selected: Int,
     onSelect: (Int) -> Unit,
 ) {
-    val tokens = MaterialTheme.wb
-
-    SettingsCard {
-        Text(
-            text = stringResource(R.string.settings_download_concurrency),
-            style = MaterialTheme.typography.titleMedium,
-            color = tokens.colors.textPrimary,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = stringResource(R.string.settings_download_concurrency_summary),
-            style = MaterialTheme.typography.labelSmall,
-            color = tokens.colors.textMuted,
-        )
-        Spacer(Modifier.height(10.dp))
-
+    SettingsSectionCard(
+        title = stringResource(R.string.settings_download_concurrency),
+        subtitle = stringResource(R.string.settings_download_concurrency_summary),
+        icon = Icons.Rounded.Speed,
+    ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (count in DOWNLOAD_CONCURRENCY_MIN..DOWNLOAD_CONCURRENCY_MAX) {
                 WbChip(
@@ -1436,3 +2682,19 @@ private fun DownloadConcurrencyCard(
         }
     }
 }
+
+private fun Long.asMegabytes(): String = "%.1f MB".format(this / 1024.0 / 1024.0)
+
+private fun String.looksLikeHttpUrl(): Boolean {
+    val trimmed = trim()
+    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return false
+    val host = trimmed.substringAfter("://").substringBefore('/')
+    return host.isNotBlank() && host.contains('.')
+}
+
+private const val CHANGELOG_LINES_PER_ENTRY = 6
+private const val UPDATE_FOCUS_ATTEMPTS = 12
+private const val UPDATE_FOCUS_RETRY_MS = 60L
+private val TWO_PANE_BREAKPOINT = 600.dp
+private val RAIL_WIDTH = 264.dp
+private val DETAIL_MAX_WIDTH = 760.dp

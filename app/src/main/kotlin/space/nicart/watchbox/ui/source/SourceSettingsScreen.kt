@@ -1,6 +1,7 @@
 package space.nicart.watchbox.ui.source
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,11 +12,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -34,6 +40,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.ui.LocalFoldableState
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.ui.components.NavOverlayPadding
 import space.nicart.watchbox.ui.components.WbBackButton
@@ -60,8 +67,27 @@ fun SourceSettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = MaterialTheme.wb
+    val foldable = LocalFoldableState.current
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val padding = sectionHorizontalPadding(maxWidth)
+        val totalPrefs = remember(groups) { groups.sumOf { it.preferences.size } }
+        val columns = if (maxWidth >= 600.dp && totalPrefs > 1) 2 else 1
+        val columnGap = if (columns == 2) foldable.hingeAwareGap(12.dp) else 12.dp
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to tokens.colors.accent.copy(alpha = 0.09f),
+                        0.6f to tokens.colors.accent.copy(alpha = 0.02f),
+                        1f to Color.Transparent,
+                    ),
+                ),
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -85,18 +111,20 @@ fun SourceSettingsScreen(
                 return@Column
             }
 
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
                 contentPadding = PaddingValues(
                     start = padding,
                     end = padding,
                     bottom = 18.dp + NavOverlayPadding,
                 ),
+                horizontalArrangement = Arrangement.spacedBy(columnGap),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 groups.forEach { group ->
                     if (groups.size > 1) {
-                        item(key = "label-${group.sourceId}") {
+                        item(key = "label-${group.sourceId}", span = { GridItemSpan(maxLineSpan) }) {
                             Text(
                                 text = group.sourceName.uppercase(),
                                 style = MaterialTheme.typography.labelMedium,
@@ -128,12 +156,14 @@ data class SourcePreferenceGroup(
 @Composable
 private fun SourcePreferenceRow(preference: SourcePreference) {
     val tokens = MaterialTheme.wb
+    val cardShape = RoundedCornerShape(14.dp)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(cardShape)
             .background(tokens.colors.surfaceCard)
+            .border(1.dp, tokens.colors.borderSubtle, cardShape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

@@ -1,8 +1,10 @@
 package space.nicart.watchbox.ui.search
 
+import android.graphics.drawable.Drawable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +34,11 @@ data class SearchUiState(
 )
 
 /** One source the search can be narrowed to. */
-data class SearchSource(val id: Long, val name: String)
+data class SearchSource(
+    val id: Long,
+    val name: String,
+    val icon: Drawable? = null,
+)
 
 /**
  * The source a search should actually query directly.
@@ -71,9 +77,22 @@ class SearchViewModel(
         // Rebuilt when extensions change so installing one updates the picker
         // without leaving the screen.
         viewModelScope.launch {
-            extensions.installed.collect {
+            extensions.installed.collect { installed ->
+                val iconsBySourceId = buildMap {
+                    installed.forEach { ext ->
+                        ext.sources.filterIsInstance<AnimeCatalogueSource>().forEach { src ->
+                            put(src.id, ext.icon)
+                        }
+                    }
+                }
                 val sources = extensions.catalogueSources(collection)
-                    .map { source -> SearchSource(source.id, source.name) }
+                    .map { source ->
+                        SearchSource(
+                            id = source.id,
+                            name = source.name,
+                            icon = iconsBySourceId[source.id],
+                        )
+                    }
 
                 _uiState.value = _uiState.value.copy(
                     sources = sources,
@@ -196,6 +215,21 @@ class SearchViewModel(
 
         searchJob?.cancel()
         searchJob = viewModelScope.launch { runSearch(query) }
+    }
+
+    fun submitTerm(term: String) {
+        val clean = term.trim()
+        if (clean.isEmpty()) return
+        _uiState.value = _uiState.value.copy(query = clean)
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            store.addRecentSearch(clean)
+            runSearch(clean)
+        }
+    }
+
+    fun removeRecent(term: String) {
+        viewModelScope.launch { store.removeRecentSearch(term) }
     }
 
     fun clearRecent() {

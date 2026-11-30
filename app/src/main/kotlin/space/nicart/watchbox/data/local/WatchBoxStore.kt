@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import space.nicart.watchbox.core.ui.AppTheme
+import space.nicart.watchbox.core.ui.CustomThemePalette
 import space.nicart.watchbox.data.remote.SubtitleProvider
 import space.nicart.watchbox.ui.player.SubtitleBackground
 import space.nicart.watchbox.ui.player.SubtitleEdgeWidth
@@ -47,6 +48,8 @@ class WatchBoxStore(context: Context) {
             AppSettings(
                 repos = readRepos(prefs),
                 theme = AppTheme.fromName(prefs[Keys.THEME]),
+                customPalettes = decodeList<CustomThemePalette>(prefs[Keys.CUSTOM_PALETTES]),
+                activeCustomPaletteId = prefs[Keys.ACTIVE_CUSTOM_PALETTE_ID],
                 autoPlayNext = prefs[Keys.AUTO_NEXT] ?: true,
                 backgroundPlayback = prefs[Keys.BACKGROUND_PLAY] ?: false,
                 preferredQuality = prefs[Keys.QUALITY] ?: "1080",
@@ -178,6 +181,43 @@ class WatchBoxStore(context: Context) {
     }
 
     suspend fun setTheme(theme: AppTheme) = store.edit { it[Keys.THEME] = theme.name }
+
+    /** Activates a saved custom palette by [paletteId]. */
+    suspend fun selectCustomPalette(paletteId: String) = store.edit { prefs ->
+        prefs[Keys.THEME] = AppTheme.CUSTOM.name
+        prefs[Keys.ACTIVE_CUSTOM_PALETTE_ID] = paletteId
+    }
+
+    /** Creates or updates a user-defined color palette, optionally applying it immediately. */
+    suspend fun saveCustomPalette(palette: CustomThemePalette, activate: Boolean = true) =
+        store.edit { prefs ->
+            val current = decodeList<CustomThemePalette>(prefs[Keys.CUSTOM_PALETTES]).toMutableList()
+            val index = current.indexOfFirst { it.id == palette.id }
+            if (index >= 0) current[index] = palette else current.add(0, palette)
+            prefs[Keys.CUSTOM_PALETTES] = json.encodeToString(current)
+            if (activate) {
+                prefs[Keys.THEME] = AppTheme.CUSTOM.name
+                prefs[Keys.ACTIVE_CUSTOM_PALETTE_ID] = palette.id
+            }
+        }
+
+    /** Removes a saved custom palette and falls back cleanly if it was active. */
+    suspend fun deleteCustomPalette(paletteId: String) = store.edit { prefs ->
+        val updated = decodeList<CustomThemePalette>(prefs[Keys.CUSTOM_PALETTES])
+            .filterNot { it.id == paletteId }
+        prefs[Keys.CUSTOM_PALETTES] = json.encodeToString(updated)
+        if (prefs[Keys.ACTIVE_CUSTOM_PALETTE_ID] == paletteId) {
+            val replacement = updated.firstOrNull()
+            if (replacement != null) {
+                prefs[Keys.ACTIVE_CUSTOM_PALETTE_ID] = replacement.id
+            } else {
+                prefs.remove(Keys.ACTIVE_CUSTOM_PALETTE_ID)
+                if (AppTheme.fromName(prefs[Keys.THEME]) == AppTheme.CUSTOM) {
+                    prefs[Keys.THEME] = AppTheme.Default.name
+                }
+            }
+        }
+    }
     suspend fun setAutoPlayNext(enabled: Boolean) = store.edit { it[Keys.AUTO_NEXT] = enabled }
     suspend fun setBackgroundPlayback(enabled: Boolean) = store.edit {
         it[Keys.BACKGROUND_PLAY] = enabled
@@ -476,6 +516,18 @@ class WatchBoxStore(context: Context) {
         }
     }
 
+    suspend fun removeRecentSearch(term: String) {
+        store.edit { prefs ->
+            val current = decodeList<String>(prefs[Keys.RECENT_SEARCHES])
+            val next = current.filterNot { it.equals(term, ignoreCase = true) }
+            if (next.isEmpty()) {
+                prefs.remove(Keys.RECENT_SEARCHES)
+            } else {
+                prefs[Keys.RECENT_SEARCHES] = json.encodeToString(next)
+            }
+        }
+    }
+
     suspend fun clearRecentSearches() = store.edit { it.remove(Keys.RECENT_SEARCHES) }
 
     // -------------------------------------------------------------- helpers
@@ -542,12 +594,16 @@ class WatchBoxStore(context: Context) {
         val DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
         val DOWNLOAD_CONCURRENCY = intPreferencesKey("download_concurrency")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+        val CUSTOM_PALETTES = stringPreferencesKey("custom_theme_palettes")
+        val ACTIVE_CUSTOM_PALETTE_ID = stringPreferencesKey("active_custom_palette_id")
     }
 }
 
 data class AppSettings(
     val repos: List<ExtensionRepo> = ExtensionRepo.DEFAULT,
     val theme: AppTheme = AppTheme.Default,
+    val customPalettes: List<CustomThemePalette> = emptyList(),
+    val activeCustomPaletteId: String? = null,
     val autoPlayNext: Boolean = true,
     /**
      * Keep playing when the app leaves the foreground.
@@ -688,6 +744,19 @@ data class AppSettings(
     /** Repositories to actually fetch from. */
     val enabledRepos: List<ExtensionRepo>
         get() = repos.filter { it.enabled }
+
+    /** Currently selected custom palette, or null when none has been created yet. */
+    val activeCustomPalette: CustomThemePalette?
+        get() = customPalettes.firstOrNull { it.id == activeCustomPaletteId }
+            ?: customPalettes.firstOrNull()
+
+    /** Display name for the currently active theme (preset or custom palette). */
+    val activeThemeLabel: String
+        get() = if (theme == AppTheme.CUSTOM) {
+            activeCustomPalette?.name ?: theme.label
+        } else {
+            theme.label
+        }
 
     /**
      * True when an automatic check is due.

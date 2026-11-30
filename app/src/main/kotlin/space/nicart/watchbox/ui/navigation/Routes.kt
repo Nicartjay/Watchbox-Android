@@ -2,8 +2,14 @@ package space.nicart.watchbox.ui.navigation
 
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SmartDisplay
@@ -83,17 +89,18 @@ object Routes {
 enum class AppTab(
     @StringRes val labelRes: Int,
     val icon: ImageVector,
+    val unselectedIcon: ImageVector = icon,
 ) {
-    HOME(R.string.nav_home, Icons.Filled.Home),
-    SHORT_REELS(R.string.nav_short_reels, Icons.Rounded.SmartDisplay),
-    SEARCH(R.string.nav_search, Icons.Rounded.Search),
-    BROWSE(R.string.nav_browse, Icons.Rounded.Explore),
-    LIBRARY(R.string.nav_library, Icons.Rounded.VideoLibrary),
+    HOME(R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home),
+    SHORT_REELS(R.string.nav_short_reels, Icons.Rounded.SmartDisplay, Icons.Outlined.SmartDisplay),
+    SEARCH(R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search),
+    BROWSE(R.string.nav_browse, Icons.Rounded.Explore, Icons.Outlined.Explore),
+    LIBRARY(R.string.nav_library, Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary),
 
     // A gear, not a person: this tab is labelled Settings and opens settings. The person
     // icon promised an account or profile, which the app has no concept of - there is no
     // sign-in, so nothing behind it could ever match what it implied.
-    SETTINGS(R.string.nav_settings, Icons.Rounded.Settings),
+    SETTINGS(R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings),
 }
 
 fun appTabs(showShortReels: Boolean): List<AppTab> =

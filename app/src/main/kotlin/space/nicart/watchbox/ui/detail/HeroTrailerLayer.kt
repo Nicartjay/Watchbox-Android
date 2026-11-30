@@ -4,11 +4,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -293,13 +294,22 @@ fun TrailerMuteButton(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
+    val buttonShape = RoundedCornerShape(12.dp)
 
     Box(
         modifier = modifier
             .size(size)
-            .adaptiveFocus(interaction, CircleShape, scale = false)
-            .clip(CircleShape)
-            .then(background?.let { Modifier.background(it) } ?: Modifier)
+            .adaptiveFocus(interaction, buttonShape, scale = false)
+            .clip(buttonShape)
+            .then(
+                if (background != null) {
+                    Modifier
+                        .background(background)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), buttonShape)
+                } else {
+                    Modifier
+                },
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,

@@ -1,6 +1,7 @@
 package space.nicart.watchbox.ui.navigation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
@@ -15,7 +16,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import space.nicart.watchbox.core.ui.WbTokens
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.extension.ExtensionUpdateCounts
 
@@ -32,12 +32,14 @@ internal fun NavigationUpdateBadge(
 ) {
     val text = navigationBadgeText(count) ?: return
     val tokens = MaterialTheme.wb
+    val badgeShape = RoundedCornerShape(6.dp)
 
     Box(
         modifier = modifier
-            .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-            .clip(RoundedCornerShape(WbTokens.Radius.full))
+            .defaultMinSize(minWidth = 17.dp, minHeight = 16.dp)
+            .clip(badgeShape)
             .background(tokens.colors.danger)
+            .border(1.dp, Color.Black.copy(alpha = 0.55f), badgeShape)
             .padding(horizontal = 4.dp, vertical = 1.dp),
         contentAlignment = Alignment.Center,
     ) {

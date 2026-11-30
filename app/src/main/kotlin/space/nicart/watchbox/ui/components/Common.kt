@@ -1,6 +1,7 @@
 package space.nicart.watchbox.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import space.nicart.watchbox.core.ui.adaptiveFocus
@@ -22,7 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -31,18 +31,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.wb
@@ -143,6 +149,7 @@ fun WbAsyncImage(
      * A poster in a grid still wants the placeholder, so this is opt-in.
      */
     transparentPlaceholder: Boolean = false,
+    colorFilter: ColorFilter? = null,
 ) {
     val tokens = MaterialTheme.wb
     val placeholderColor = if (transparentPlaceholder) Color.Transparent else tokens.colors.surface
@@ -167,23 +174,46 @@ fun WbAsyncImage(
         return
     }
 
-    SubcomposeAsyncImage(
-        model = ImageRequest.Builder(LocalContext.current)
+    val context = LocalContext.current
+    val request = remember(context, url) {
+        ImageRequest.Builder(context)
             .data(url)
-            .crossfade(true)
-            .build(),
-        contentDescription = contentDescription,
-        contentScale = contentScale,
-        alignment = alignment,
+            .memoryCacheKey(url)
+            .diskCacheKey(url)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .crossfade(220)
+            .build()
+    }
+    var loadState by remember(url) {
+        mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
+    }
+
+    Box(
         modifier = modifier,
-        loading = {
-            if (!transparentPlaceholder) {
-                Box(modifier = Modifier.fillMaxSize().background(rememberShimmerBrush()))
-            }
-        },
-        error = {
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            alignment = alignment,
+            colorFilter = colorFilter,
+            onState = { loadState = it },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        if (loadState is AsyncImagePainter.State.Loading && !transparentPlaceholder) {
             Box(
-                modifier = Modifier.fillMaxSize().background(placeholderColor),
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(rememberShimmerBrush()),
+            )
+        } else if (loadState is AsyncImagePainter.State.Error) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(placeholderColor),
                 contentAlignment = Alignment.Center,
             ) {
                 fallbackLabel?.takeIf { it.isNotBlank() }?.let {
@@ -198,8 +228,8 @@ fun WbAsyncImage(
                     )
                 }
             }
-        },
-    )
+        }
+    }
 }
 
 /**
@@ -210,7 +240,7 @@ fun WbAsyncImage(
  */
 val WbOverlayButtonSize: Dp = 40.dp
 
-/** Circular translucent back button (`NuvioBackButton`). */
+/** Soft-rounded translucent back button. */
 @Composable
 fun WbBackButton(
     onClick: () -> Unit,
@@ -220,15 +250,22 @@ fun WbBackButton(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
+    val buttonShape = RoundedCornerShape(12.dp)
     Box(
         modifier = modifier
             .size(size)
-            // Before clip, or the stroke is clipped away at the circle's edge. Costs
-            // nothing on a touchscreen, where adaptiveFocus returns the chain untouched -
-            // which is why every caller gets this and none of them had to ask.
-            .adaptiveFocus(interaction, CircleShape, scale = false)
-            .clip(CircleShape)
-            .then(background?.let { Modifier.background(it) } ?: Modifier)
+            // Before clip, or the stroke is clipped away at the button's edge.
+            .adaptiveFocus(interaction, buttonShape, scale = false)
+            .clip(buttonShape)
+            .then(
+                if (background != null) {
+                    Modifier
+                        .background(background)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), buttonShape)
+                } else {
+                    Modifier
+                },
+            )
             // The same interaction source the outline watches. A separate one here would
             // leave the button focusable but undrawn, which is what it was.
             .clickable(
@@ -356,10 +393,10 @@ fun WbPillButton(
     val tokens = MaterialTheme.wb
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(40.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(tokens.colors.textPrimary)
             .clickable(onClick = onClick)
-            .padding(horizontal = 28.dp, vertical = 12.dp),
+            .padding(horizontal = 24.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -388,8 +425,8 @@ fun WbChip(
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
-            .adaptiveFocus(interaction, RoundedCornerShape(20.dp), scale = false)
-            .clip(RoundedCornerShape(20.dp))
+            .adaptiveFocus(interaction, RoundedCornerShape(10.dp), scale = false)
+            .clip(RoundedCornerShape(10.dp))
             .background(if (selected) tokens.colors.accent else tokens.colors.surfaceCard)
             // Outline, not scale: chips sit in rows whose height is fixed by their
             // neighbours, so scaling would push adjacent chips around.

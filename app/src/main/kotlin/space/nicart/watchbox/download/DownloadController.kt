@@ -930,6 +930,44 @@ class DownloadController(
         }
     }
 
+    /** Cancels and deletes multiple downloads sequentially so offline detail cleanup stays consistent. */
+    fun removeMany(keys: Collection<String>) {
+        val unique = keys.distinct()
+        if (unique.isEmpty()) return
+        scope.launch {
+            val touchedTitles = mutableMapOf<String, String?>()
+            unique.forEach { key ->
+                val entry = entryFor(key)
+                val volumeId = entry?.volumeId
+                if (ffmpeg.isRunning(key)) ffmpeg.cancel(key)
+                remuxJobs[key]?.cancelAndJoin()
+                if (entry?.isRemuxed == true) {
+                    runCatching { storage.remuxFile(volumeId, key).delete() }
+                }
+                DownloadService.sendRemoveDownload(
+                    context,
+                    MediaDownloadService::class.java,
+                    key,
+                    /* foreground = */ false,
+                )
+                storage.deleteSubtitles(volumeId, key)
+                resolver.clearActive(key)
+                store.removeDownload(key)
+                if (entry != null) {
+                    touchedTitles["${entry.sourceId}::${entry.animeUrl}"] = volumeId
+                }
+            }
+            val remaining = store.currentDownloads()
+            touchedTitles.forEach { (titleKey, volumeId) ->
+                val stillHasEpisodes = remaining.any { it.titleKey == titleKey }
+                if (!stillHasEpisodes) {
+                    storage.deleteArtwork(volumeId, titleKey)
+                    store.removeOfflineDetail(titleKey)
+                }
+            }
+        }
+    }
+
     /** Cancels every download and deletes what they had written. */
     fun removeAll() {
         scope.launch {

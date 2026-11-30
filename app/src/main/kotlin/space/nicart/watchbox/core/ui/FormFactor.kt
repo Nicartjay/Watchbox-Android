@@ -158,15 +158,29 @@ fun layoutMetricsFor(formFactor: FormFactor, widthDp: Int): LayoutMetrics = when
         isFocusDriven = false,
     )
 
-    FormFactor.COMPACT -> LayoutMetrics(
-        formFactor = formFactor,
-        screenPadding = 16.dp,
-        posterWidth = 126.dp,
-        gridColumns = 3,
-        usesNavRail = false,
-        usesTwoPaneDetail = false,
-        isFocusDriven = false,
-    )
+    FormFactor.COMPACT -> {
+        // Unfolded book-style foldables (600..839dp) sit below the 840dp tablet threshold
+        // yet are far wider than a folded phone: give them 4-5 poster columns and roomier
+        // gutters instead of stretching 3 phone-sized cards across the inner screen.
+        val isMediumUnfolded = widthDp >= 600
+        LayoutMetrics(
+            formFactor = formFactor,
+            screenPadding = when {
+                widthDp >= 720 -> 24.dp
+                isMediumUnfolded -> 20.dp
+                else -> 16.dp
+            },
+            posterWidth = if (isMediumUnfolded) 140.dp else 136.dp,
+            gridColumns = when {
+                widthDp >= 740 -> 5
+                isMediumUnfolded -> 4
+                else -> 3
+            },
+            usesNavRail = false,
+            usesTwoPaneDetail = false,
+            isFocusDriven = false,
+        )
+    }
 }
 
 private fun tabletColumns(widthDp: Int): Int = when {

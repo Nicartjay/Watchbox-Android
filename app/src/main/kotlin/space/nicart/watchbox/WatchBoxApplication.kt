@@ -11,7 +11,11 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import space.nicart.watchbox.core.network.DailyImageCacheInterceptor
 import space.nicart.watchbox.core.network.HttpClientFactory
+import space.nicart.watchbox.core.network.StaleOnErrorImageInterceptor
+import space.nicart.watchbox.core.network.ensureDailyImageCachePolicy
+import space.nicart.watchbox.core.system.AppCacheManager
 import space.nicart.watchbox.cast.CastManager
 import space.nicart.watchbox.data.local.WatchBoxStore
 import space.nicart.watchbox.data.remote.TmdbApi
@@ -117,28 +121,44 @@ class WatchBoxApplication : Application(), ImageLoaderFactory {
     /**
      * Shared Coil loader.
      *
-     * Deliberately reuses the extensions' OkHttp client: source artwork usually
-     * lives on the same hosts as the pages it was scraped from, and several
-     * require the session cookies and User-Agent that client carries.
+     * Reuses the extensions' OkHttp client (cookies, UA, Cloudflare clearance, connection pool)
+     * without its 5 MB general HTTP cache so images are cached solely in Coil's 256 MB disk cache.
+     * [DailyImageCacheInterceptor] stamps a 24-hour `Cache-Control` window on every image response
+     * so images load from local cache all day without re-downloading, then refresh daily.
+     * [StaleOnErrorImageInterceptor] keeps cached images visible offline even after 24 hours.
      */
-    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient { container.networkHelper.client }
-        .crossfade(true)
-        .crossfade(220)
-        .memoryCache {
-            MemoryCache.Builder(this)
-                .maxSizePercent(0.25)
-                .build()
-        }
-        .diskCache {
-            DiskCache.Builder()
-                .directory(cacheDir.resolve("image_cache"))
-                .maxSizeBytes(256L * 1024 * 1024)
-                .build()
-        }
-        .respectCacheHeaders(false)
-        .networkCachePolicy(CachePolicy.ENABLED)
-        .build()
+    override fun newImageLoader(): ImageLoader {
+        val imageCacheDir = cacheDir.resolve(AppCacheManager.IMAGE_CACHE_DIR)
+        ensureDailyImageCachePolicy(cacheDir = cacheDir, imageCacheDir = imageCacheDir)
+
+        return ImageLoader.Builder(this)
+            .okHttpClient {
+                container.networkHelper.client.newBuilder()
+                    .cache(null)
+                    .addNetworkInterceptor(DailyImageCacheInterceptor())
+                    .build()
+            }
+            .components {
+                add(StaleOnErrorImageInterceptor())
+            }
+            .crossfade(220)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(imageCacheDir)
+                    .maxSizeBytes(256L * 1024 * 1024)
+                    .build()
+            }
+            .respectCacheHeaders(true)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .networkCachePolicy(CachePolicy.ENABLED)
+            .build()
+    }
 }
 
 /**
@@ -163,8 +183,21 @@ class AppContainer(
     /**
      * Artwork enrichment only. Extensions expose a portrait poster and nothing
      * else, so backdrops, title logos and episode stills come from here.
+     *
+     * Backed by a 24-hour disk cache so resolved artwork URLs survive app restarts
+     * and refresh daily instead of querying TMDB on every launch.
      */
-    private val tmdbApi = TmdbApi(plainClient, BuildConfig.TMDB_API_KEY)
+    private val tmdbApi = TmdbApi(
+        client = plainClient,
+        apiKey = BuildConfig.TMDB_API_KEY,
+        diskCacheDir = application.cacheDir.resolve(AppCacheManager.ARTWORK_CACHE_DIR),
+    )
+
+    val cacheManager = AppCacheManager(
+        context = application,
+        networkHelper = networkHelper,
+        clearArtworkCache = { tmdbApi.clearCache() },
+    )
 
     private val installer = ExtensionInstaller(application, plainClient)
 

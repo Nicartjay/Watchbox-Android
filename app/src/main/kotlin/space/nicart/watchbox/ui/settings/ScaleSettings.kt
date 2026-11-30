@@ -124,7 +124,7 @@ private fun TvScaleStepper(
             modifier = Modifier
                 .weight(1f)
                 .height(8.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(RoundedCornerShape(4.dp))
                 .background(tokens.colors.surface),
         ) {
             val fraction = ((value - range.start) / (range.endInclusive - range.start))
@@ -134,7 +134,7 @@ private fun TvScaleStepper(
                 modifier = Modifier
                     .fillMaxWidth(fraction)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(4.dp))
                     .background(tokens.colors.accent),
             )
         }

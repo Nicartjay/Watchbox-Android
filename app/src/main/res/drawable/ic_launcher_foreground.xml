@@ -1,33 +1,78 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Adaptive-icon foreground: 見箱's 見 over the vermilion seek rule.
-  
-  Generated from watchbox-icon-adaptive-fg.svg (512u grid) by baking its nested
-  transforms into absolute coordinates and rescaling to the 108dp canvas. The
-  source's 88% inset is preserved, which is what keeps every stroke inside the
-  72dp visible circle - verified at max radius 31.8dp against the 36dp limit.
-  
-  The Regular cut, not the Signature one: neither the 箱 character nor the Latin
-  wordmark survives the circle, so the launcher carries the glyph and rule alone.
-  Weight comes from a same-colour stroke dilating the outline, as in the source.
+  Adaptive-icon foreground converted directly from watchbox-icon-simple-brown-orange.svg.
+  Scaled 0.74x around (512, 512) so all four box corners remain safely inside Android's
+  72dp adaptive mask across circular, squircle, and rounded-square launchers.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
 
-    <path
-        android:pathData="M33.44,67.692Q33.014,67.881 32.568,67.739Q32.114,67.597 31.877,67.171Q31.64,66.697 31.782,66.223Q31.924,65.749 32.398,65.56Q34.861,64.328 37.941,62.215Q41.021,60.111 44.261,57.193Q47.512,54.284 50.402,50.73L44.006,51.678Q43.437,51.773 43.058,51.394Q42.632,51.014 42.632,50.493L42.632,29.457Q42.632,28.983 42.944,28.652Q43.248,28.32 43.721,28.273L60.683,26.472Q61.204,26.377 61.583,26.756Q62.01,27.088 62.01,27.657L62.01,51.725Q62.01,52.199 61.659,52.55Q61.299,52.91 60.825,52.91Q60.351,52.91 59.972,52.55Q59.593,52.199 59.593,51.725L59.593,28.983L45.001,30.547L45.001,49.119L52.96,47.982Q53.718,47.84 54.145,48.503Q54.571,49.167 54.097,49.83Q51.539,53.383 48.128,56.795Q44.716,60.206 40.945,63.001Q37.183,65.797 33.44,67.692M75.607,66.176Q73.854,67.076 71.419,67.616Q68.974,68.166 66.321,68.185Q63.668,68.213 61.157,67.692Q58.646,67.171 56.703,65.986Q53.102,63.807 53.102,60.064L53.102,54.094Q53.102,53.573 53.462,53.213Q53.813,52.862 54.287,52.862Q54.808,52.862 55.14,53.213Q55.471,53.573 55.471,54.094L55.471,60.064Q55.471,62.433 57.935,63.949Q59.309,64.802 61.252,65.247Q63.194,65.702 65.374,65.768Q67.553,65.844 69.666,65.531Q71.77,65.228 73.523,64.517L70.017,55.942Q69.827,55.468 70.017,55.013Q70.206,54.568 70.68,54.378Q71.154,54.189 71.609,54.378Q72.054,54.568 72.243,55.042L76.176,64.66Q76.365,65.086 76.204,65.512Q76.034,65.939 75.607,66.176M49.217,43.671Q48.744,43.718 48.364,43.405Q47.985,43.102 47.891,42.628Q47.843,42.107 48.156,41.728Q48.459,41.349 48.933,41.302L55.187,40.449Q55.661,40.354 56.068,40.657Q56.466,40.97 56.514,41.491Q56.608,41.965 56.305,42.344Q55.992,42.723 55.471,42.818L49.217,43.671M49.217,37.511Q48.744,37.559 48.364,37.275Q47.985,36.99 47.891,36.517Q47.843,35.995 48.156,35.588Q48.459,35.19 48.933,35.143L55.187,34.337Q55.661,34.242 56.068,34.527Q56.466,34.811 56.514,35.332Q56.608,35.806 56.305,36.204Q55.992,36.611 55.471,36.659L49.217,37.511Z"
-        android:fillColor="#F7F5F1"
-        android:strokeColor="#F7F5F1"
-        android:strokeWidth="0.5685"
-        android:strokeLineJoin="round"
-        android:strokeLineCap="round" />
+    <group
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="0.74"
+        android:scaleY="0.74">
 
-    <path
-        android:pathData="M36.18,80.359L71.82,80.359"
-        android:strokeColor="#EE5C33"
-        android:strokeWidth="2.5987"
-        android:strokeLineCap="round" />
+        <!-- Cardboard box silhouette -->
+        <path
+            android:pathData="M208.9,227.9 Q220,200 250,200 L774,200 Q804,200 815.1,227.9 L842.9,298.1 Q854,326 854,356 L854,794 Q854,824 824,824 L200,824 Q170,824 170,794 L170,356 Q170,326 181.1,298.1 Z"
+            android:fillColor="#8B5E3C" />
+
+        <!-- Clipped to box: darker lid + two-tone orange tape -->
+        <group>
+            <clip-path
+                android:pathData="M208.9,227.9 Q220,200 250,200 L774,200 Q804,200 815.1,227.9 L842.9,298.1 Q854,326 854,356 L854,794 Q854,824 824,824 L200,824 Q170,824 170,794 L170,356 Q170,326 181.1,298.1 Z" />
+
+            <!-- Box lid -->
+            <path
+                android:pathData="M150,190 L874,190 L874,326 L150,326 Z"
+                android:fillColor="#6B4528" />
+
+            <!-- Front orange tape -->
+            <path
+                android:pathData="M424.2,199.9 Q425.5,190 435.5,190 L588.5,190 Q598.5,190 599.8,199.9 L614.7,316.1 Q616,326 616,336 L616,530 L556,590 L418,590 Q408,590 408,580 L408,336 Q408,326 409.3,316.1 Z"
+                android:fillColor="#FF5A22" />
+
+            <!-- Darker orange tape on lid -->
+            <group>
+                <clip-path
+                    android:pathData="M150,190 L874,190 L874,326 L150,326 Z" />
+                <path
+                    android:pathData="M424.2,199.9 Q425.5,190 435.5,190 L588.5,190 Q598.5,190 599.8,199.9 L614.7,316.1 Q616,326 616,336 L616,530 L556,590 L418,590 Q408,590 408,580 L408,336 Q408,326 409.3,316.1 Z"
+                    android:fillColor="#C24317" />
+            </group>
+        </group>
+
+        <!-- Folded-over lower-right tape corner -->
+        <path
+            android:pathData="M616,530 L556,590 L556,530 Z"
+            android:fillColor="#FF9A70" />
+
+        <!-- Centered play symbol -->
+        <path
+            android:pathData="M457,396 L457,520 L567,458 Z"
+            android:fillColor="#F3F6F4"
+            android:strokeColor="#F3F6F4"
+            android:strokeWidth="18"
+            android:strokeLineJoin="round" />
+
+        <!-- Ink stamp reading 見箱 -->
+        <group
+            android:translateX="670"
+            android:translateY="706"
+            android:rotation="-2.5"
+            android:scaleX="1.12"
+            android:scaleY="1.12">
+            <path
+                android:pathData="M-115,-64 L115,-64 Q125,-64 125,-54 L125,54 Q125,64 115,64 L-115,64 Q-125,64 -125,54 L-125,-54 Q-125,-64 -115,-64 Z"
+                android:strokeColor="#F3F6F4"
+                android:strokeWidth="8" />
+            <path
+                android:pathData="M-19.4,34.2H-33.8C-36.9,34.2 -37.5,33 -37.5,30.4V17.5H-16V-44.4H-91.7V17.5H-73.4C-75.3,28.5 -82.1,32.4 -102,37.1L-98.1,48C-74.6,43.1 -63.6,35.3 -61,17.5H-49.6V33.7C-49.6,41.9 -46.2,45.2 -36.6,45.2H-18.7C-11,45.2 -7.7,41.9 -7.7,34.6V24.7L-19.4,21.7ZM-28.5,-27H-79.5V-33.8H-28.5ZM-79.5,-10.4V-17.2H-28.5V-10.4ZM-28.5,-0.6V7H-79.5V-0.6Z M73,-38.9C73.8,-41.2 74.5,-43.4 75.1,-45.6L64.2,-47.8C61.8,-39.5 57.7,-31.5 52.1,-24.3L61.4,-18.4H52.5V16.8L46.4,8.5C44.9,6.4 43.5,6.3 41.2,8.3L38.6,10.7H37.7V-0.4H50.4V-10.7H37.7V-17.5L47.1,-20.8C45.7,-23.9 44.4,-26.7 43,-29.4H55.5V-38.9H30.3C31.2,-41.1 32.1,-43.3 32.7,-45.4L21.9,-48C18.6,-39.3 13.4,-31.6 6.6,-24.8L16.3,-17.8C19.4,-21.2 22.6,-25.1 25.2,-29.4H31C32.4,-26.9 33.6,-24.2 34.8,-21.5H26.6V-10.7H9.7V-0.4H24.5C22.1,9.3 15.8,20.1 6.8,28.6L13.6,39.2C22,30.4 24.6,25 25.5,13.5H26.6V47.4H37.7V17.1C37.7,16 38.4,15.7 39.1,16.7L46,26.9L52.5,20.8V47.4H64.1V43.3H86.3V47.4H98.2V-18.4H83.6L90.1,-20.7C88.8,-23.8 87.4,-26.7 86,-29.4H102V-38.9ZM62.2,-18.4C64.6,-21.8 66.8,-25.6 68.8,-29.4H74.1C75.9,-26 77.5,-22.3 79.2,-18.4ZM64.1,-1.4V-8.3H86.3V-1.4ZM64.1,15.7V8.3H86.3V15.7ZM64.1,33.2V25.3H86.3V33.2Z"
+                android:fillColor="#F3F6F4" />
+        </group>
+    </group>
 </vector>

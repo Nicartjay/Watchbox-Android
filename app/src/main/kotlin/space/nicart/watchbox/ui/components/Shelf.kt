@@ -9,13 +9,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import space.nicart.watchbox.core.ui.LocalLayoutMetrics
-import space.nicart.watchbox.core.ui.LocalPosterScale
-import space.nicart.watchbox.core.ui.adaptiveFocus
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,29 +28,35 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.ui.LocalLayoutMetrics
+import space.nicart.watchbox.core.ui.LocalPosterScale
 import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.adaptiveFocus
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.domain.AnimeCard
 
@@ -65,28 +69,23 @@ import space.nicart.watchbox.domain.AnimeCard
  *   header-to-row gap 10dp.
  */
 object PosterMetrics {
-    val Width: Dp = 126.dp
-    val Height: Dp = 189.dp
+    val Width: Dp = 136.dp
+    val Height: Dp = 212.dp
     val CornerRadius: Dp = 12.dp
     val ItemSpacing: Dp = 10.dp
     val HeaderGap: Dp = 10.dp
 
-    /** `ShelfComponents.kt:311-316` */
-    const val PORTRAIT_ASPECT = 0.675f
+    /** Tall cinema portrait poster aspect (width / height ≈ 2:3.12). */
+    const val PORTRAIT_ASPECT = 0.64f
     const val LANDSCAPE_ASPECT = 1.77f
 
-    /** `PosterCardDimensions.kt:7-13` — landscape cards are widened by 180/110. */
-    val LandscapeWidth: Dp = Width * (180f / 110f)
+    /** Landscape resume card width. */
+    val LandscapeWidth: Dp = 126.dp * (180f / 110f)
 }
 
 /** Section horizontal padding by width (`HomeSectionLayout.kt:6-12`). */
 @Composable
 fun sectionHorizontalPadding(maxWidth: Dp): Dp {
-    // On TV the navigation rail overlays the content, so screens have to start beyond
-    // it. Width alone cannot express that: a 960dp television and a 960dp tablet want
-    // very different left insets, and the widest tablet value here (32dp) is nowhere
-    // near the rail's 72dp. Screens shared with the phone build read their padding
-    // from here, so this is the one place that fixes all of them.
     val metrics = LocalLayoutMetrics.current
     if (metrics.isTv) return metrics.screenPadding
 
@@ -94,12 +93,13 @@ fun sectionHorizontalPadding(maxWidth: Dp): Dp {
         maxWidth >= 1440.dp -> 32.dp
         maxWidth >= 1024.dp -> 28.dp
         maxWidth >= 768.dp -> 24.dp
+        maxWidth >= 600.dp -> 20.dp
         else -> 16.dp
     }
 }
 
 /**
- * A titled horizontal rail (`NuvioShelfSection`, `ShelfComponents.kt:62-119`).
+ * A titled horizontal rail (`NuvioShelfSection`).
  *
  * Row content padding equals the section padding so items bleed to the screen
  * edge while scrolling.
@@ -112,6 +112,8 @@ fun <T> WbShelfSection(
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = 16.dp,
     itemSpacing: Dp = PosterMetrics.ItemSpacing,
+    badge: String? = null,
+    leadingContent: (@Composable () -> Unit)? = null,
     onViewAll: (() -> Unit)? = null,
     itemContent: @Composable (T) -> Unit,
 ) {
@@ -123,6 +125,8 @@ fun <T> WbShelfSection(
     ) {
         WbShelfHeader(
             title = title,
+            badge = badge,
+            leadingContent = leadingContent,
             onViewAll = onViewAll,
             modifier = Modifier.padding(horizontal = horizontalPadding),
         )
@@ -136,60 +140,107 @@ fun <T> WbShelfSection(
     }
 }
 
-/** Section header + optional "view all" pill (`ShelfComponents.kt:242-309`). */
+/** Section header with leading accent bar (or custom leading slot), optional badge, and View all button. */
 @Composable
 fun WbShelfHeader(
     title: String,
     modifier: Modifier = Modifier,
+    badge: String? = null,
+    leadingContent: (@Composable () -> Unit)? = null,
     onViewAll: (() -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.wb
+    val actionShape = RoundedCornerShape(10.dp)
 
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(tokens.spacing.controlGap),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = tokens.colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-
-        // Rendered transparent when absent so the row height never shifts.
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .alpha(if (onViewAll == null) 0f else 1f)
-                .clip(RoundedCornerShape(16.dp))
-                .background(tokens.colors.surface)
-                .then(
-                    if (onViewAll != null) {
-                        Modifier.combinedClickable(onClick = onViewAll)
-                    } else {
-                        Modifier
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = stringResource(R.string.action_view_all),
-                tint = tokens.colors.textMuted,
-                modifier = Modifier.size(16.dp),
+        if (leadingContent != null) {
+            leadingContent()
+        } else {
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(tokens.colors.accent),
             )
+        }
+
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.2).sp,
+                color = tokens.colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+
+            badge?.takeIf { it.isNotBlank() }?.let { tag ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(tokens.colors.surfaceCard)
+                        .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = tag,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tokens.colors.textMuted,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        if (onViewAll != null) {
+            Row(
+                modifier = Modifier
+                    .clip(actionShape)
+                    .background(tokens.colors.surfaceCard)
+                    .border(1.dp, tokens.colors.borderSubtle, actionShape)
+                    .combinedClickable(onClick = onViewAll)
+                    .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_view_all),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.colors.accent,
+                    maxLines = 1,
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = tokens.colors.accent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        } else {
+            // Keeps row header height consistent across sections with and without View all.
+            Box(modifier = Modifier.height(28.dp).alpha(0f))
         }
     }
 }
 
 /**
- * A poster card (`NuvioPosterCard`, `ShelfComponents.kt:122-239`).
+ * A poster card (`NuvioPosterCard`).
  *
- * Column of image + title + detail line, 6dp gaps. The watched tick sits at the
- * top-end of the artwork.
+ * Column of bordered artwork + title + optional subtitle, with watched tick,
+ * optional TMDB rating tag, and progress strip.
  */
 @Composable
 fun WbPosterCard(
@@ -214,6 +265,7 @@ fun WbPosterCard(
     val scaledWidth = width?.let { it * posterScale }
 
     val tokens = MaterialTheme.wb
+    val cardShape = RoundedCornerShape(PosterMetrics.CornerRadius)
 
     Column(
         // A null width means "fill whatever the parent gives us", which is what
@@ -225,9 +277,10 @@ fun WbPosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio)
-                .adaptiveFocus(interaction, RoundedCornerShape(PosterMetrics.CornerRadius))
-                .clip(RoundedCornerShape(PosterMetrics.CornerRadius))
-                .background(tokens.colors.surface)
+                .adaptiveFocus(interaction, cardShape)
+                .clip(cardShape)
+                .background(tokens.colors.surfaceCard)
+                .border(1.dp, tokens.colors.borderSubtle.copy(alpha = 0.72f), cardShape)
                 .combinedClickable(
                     interactionSource = interaction,
                     indication = LocalIndication.current,
@@ -243,6 +296,35 @@ fun WbPosterCard(
                 fallbackLabel = card.title,
             )
 
+            card.ratingPercent?.let { percent ->
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = tokens.colors.warning,
+                        modifier = Modifier.size(11.dp),
+                    )
+                    Text(
+                        text = "$percent%",
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
+            }
+
             WbWatchedBadge(
                 visible = watched,
                 modifier = Modifier
@@ -255,7 +337,8 @@ fun WbPosterCard(
                     progress = progress,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
                 )
             }
         }
@@ -264,6 +347,7 @@ fun WbPosterCard(
             Text(
                 text = card.title,
                 style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
                 color = tokens.colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -281,7 +365,7 @@ fun WbPosterCard(
     }
 }
 
-/** Watched tick: 20dp accent circle, 12dp check (`PosterActionSheet.kt:25-72`). */
+/** Watched tick: 20dp soft-rounded accent square with 12dp check. */
 @Composable
 fun WbWatchedBadge(visible: Boolean, modifier: Modifier = Modifier) {
     val tokens = MaterialTheme.wb
@@ -294,7 +378,7 @@ fun WbWatchedBadge(visible: Boolean, modifier: Modifier = Modifier) {
         Box(
             modifier = Modifier
                 .size(WbTokens.Icon.md)
-                .clip(CircleShape)
+                .clip(RoundedCornerShape(7.dp))
                 .background(tokens.colors.accent),
             contentAlignment = Alignment.Center,
         ) {
@@ -308,13 +392,13 @@ fun WbWatchedBadge(visible: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** Small pill used for "SOON" / quality corners. */
+/** Small soft-rounded tag used for "SOON" / quality corners. */
 @Composable
 fun WbCornerBadge(text: String, modifier: Modifier = Modifier) {
     val tokens = MaterialTheme.wb
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(tokens.colors.accent),
     ) {
         Text(
@@ -326,7 +410,7 @@ fun WbCornerBadge(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** 4dp progress strip; track white@30%, fill accent (`ProgressBar.kt`). */
+/** 4dp soft-rounded progress strip; track white@28%, fill accent. */
 @Composable
 fun WbProgressBar(
     progress: Float,
@@ -334,17 +418,18 @@ fun WbProgressBar(
     height: Dp = 4.dp,
 ) {
     val tokens = MaterialTheme.wb
+    val barShape = RoundedCornerShape(3.dp)
     Box(
         modifier = modifier
             .height(height)
-            .clip(RoundedCornerShape(WbTokens.Radius.full))
+            .clip(barShape)
             .background(tokens.colors.playerTimelineTrack),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(progress.coerceIn(0f, 1f))
                 .height(height)
-                .clip(RoundedCornerShape(WbTokens.Radius.full))
+                .clip(barShape)
                 .background(tokens.colors.playerTimelineFill),
         )
     }
@@ -383,7 +468,7 @@ fun rememberShimmerBrush(): Brush {
 @Composable
 fun WbSkeletonBlock(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 6.dp,
+    cornerRadius: Dp = 8.dp,
 ) {
     Box(
         modifier = modifier
@@ -407,6 +492,7 @@ fun WbSkeletonRow(
                 .padding(horizontal = horizontalPadding)
                 .width(140.dp)
                 .height(18.dp),
+            cornerRadius = 6.dp,
         )
         Row(
             modifier = Modifier.padding(horizontal = horizontalPadding),

@@ -7,7 +7,10 @@ import io.ktor.http.isSuccess
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import space.nicart.watchbox.core.network.DAILY_CACHE_MILLIS
 import space.nicart.watchbox.data.local.ARTWORK_LANGUAGE_DEFAULT
+import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -26,7 +29,11 @@ import java.util.concurrent.ConcurrentHashMap
  * same reason as the extension repo index: it keeps the parser lenient about
  * fields TMDB adds over time.
  */
-class TmdbApi(private val client: HttpClient, private val apiKey: String) {
+class TmdbApi(
+    private val client: HttpClient,
+    private val apiKey: String,
+    private val diskCacheDir: File? = null,
+) {
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -35,8 +42,87 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
         coerceInputValues = true
     }
 
-    /** Memoises hits and misses; cleared only with the process. */
-    private val cache = ConcurrentHashMap<String, Any>()
+    private data class MemoryEntry(
+        val savedAtMs: Long,
+        val value: Any,
+    )
+
+    /** Memoises hits and misses in memory with a 24-hour refresh window. */
+    private val cache = ConcurrentHashMap<String, MemoryEntry>()
+
+    private fun getFreshMemory(key: String): Any? {
+        val entry = cache[key] ?: return null
+        if (System.currentTimeMillis() - entry.savedAtMs >= DAILY_CACHE_MILLIS) {
+            cache.remove(key, entry)
+            return null
+        }
+        return entry.value
+    }
+
+    private fun putMemory(key: String, value: Any) {
+        cache[key] = MemoryEntry(savedAtMs = System.currentTimeMillis(), value = value)
+    }
+
+    /** Clears both in-memory and daily disk caches. */
+    fun clearCache() {
+        cache.clear()
+        runCatching {
+            diskCacheDir?.takeIf { it.exists() }?.listFiles()?.forEach { it.deleteRecursively() }
+        }
+    }
+
+    private fun diskCacheFile(namespace: String, key: String): File? {
+        val dir = diskCacheDir ?: return null
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$artworkLanguage::$namespace::$key".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return File(dir, "$digest.json")
+    }
+
+    private fun readDiskArtwork(key: String): Pair<TmdbArtwork, Boolean>? {
+        val file = diskCacheFile("art", key)?.takeIf { it.isFile } ?: return null
+        return runCatching {
+            val cached = json.decodeFromString<CachedTmdbArtwork>(file.readText())
+            val fresh = System.currentTimeMillis() - cached.savedAtMs < DAILY_CACHE_MILLIS
+            cached.artwork to fresh
+        }.getOrNull()
+    }
+
+    private fun writeDiskArtwork(key: String, artwork: TmdbArtwork) {
+        val file = diskCacheFile("art", key) ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(
+                json.encodeToString(
+                    CachedTmdbArtwork(savedAtMs = System.currentTimeMillis(), artwork = artwork),
+                ),
+            )
+        }
+    }
+
+    private fun readDiskStills(key: String): Pair<Map<Int, TmdbEpisodeArt>, Boolean>? {
+        val file = diskCacheFile("stills", key)?.takeIf { it.isFile } ?: return null
+        return runCatching {
+            val cached = json.decodeFromString<CachedTmdbStills>(file.readText())
+            val fresh = System.currentTimeMillis() - cached.savedAtMs < DAILY_CACHE_MILLIS
+            cached.stills.associateBy { it.number } to fresh
+        }.getOrNull()
+    }
+
+    private fun writeDiskStills(key: String, stills: Map<Int, TmdbEpisodeArt>) {
+        val file = diskCacheFile("stills", key) ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(
+                json.encodeToString(
+                    CachedTmdbStills(
+                        savedAtMs = System.currentTimeMillis(),
+                        stills = stills.values.toList(),
+                    ),
+                ),
+            )
+        }
+    }
 
     /**
      * Preferred language for posters and logos.
@@ -62,7 +148,7 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
         val next = code.trim().lowercase().ifBlank { ARTWORK_LANGUAGE_DEFAULT }
         if (next == artworkLanguage) return
         artworkLanguage = next
-        cache.clear()
+        clearCache()
     }
 
     /**
@@ -82,11 +168,27 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
         if (apiKey.isBlank() || tmdbId <= 0) return null
 
         val key = "id:${type.path}:$tmdbId"
-        cache[key]?.let { return it as? TmdbArtwork }
+        getFreshMemory(key)?.let { return it as? TmdbArtwork }
+
+        val diskHit = readDiskArtwork(key)
+        if (diskHit != null && diskHit.second) {
+            putMemory(key, diskHit.first)
+            return diskHit.first
+        }
 
         val artwork = details(tmdbId, type)
-        cache[key] = artwork ?: MISS
-        return artwork
+        if (artwork != null) {
+            putMemory(key, artwork)
+            writeDiskArtwork(key, artwork)
+            return artwork
+        }
+        // Keep previously cached artwork visible if the daily refresh fails offline.
+        diskHit?.first?.let { stale ->
+            putMemory(key, stale)
+            return stale
+        }
+        putMemory(key, MISS)
+        return null
     }
 
     /**
@@ -104,7 +206,13 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
         if (apiKey.isBlank() || title.isBlank()) return null
 
         val key = "lookup:${title.lowercase()}:$preferMovie"
-        cache[key]?.let { return it as? TmdbArtwork }
+        getFreshMemory(key)?.let { return it as? TmdbArtwork }
+
+        val diskHit = readDiskArtwork(key)
+        if (diskHit != null && diskHit.second) {
+            putMemory(key, diskHit.first)
+            return diskHit.first
+        }
 
         val cleaned = cleanTitle(title)
         val queries = listOf(cleaned, title).distinct().filter { it.isNotBlank() }
@@ -119,13 +227,18 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
                 val hit = search(query, type) ?: continue
                 val artwork = details(hit, type)
                 if (artwork != null) {
-                    cache[key] = artwork
+                    putMemory(key, artwork)
+                    writeDiskArtwork(key, artwork)
                     return artwork
                 }
             }
         }
 
-        cache[key] = MISS
+        diskHit?.first?.let { stale ->
+            putMemory(key, stale)
+            return stale
+        }
+        putMemory(key, MISS)
         return null
     }
 
@@ -218,7 +331,13 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
         val key = "season:$tmdbId:$season"
 
         @Suppress("UNCHECKED_CAST")
-        cache[key]?.let { return if (it === MISS) emptyMap() else it as Map<Int, TmdbEpisodeArt> }
+        getFreshMemory(key)?.let { return if (it === MISS) emptyMap() else it as Map<Int, TmdbEpisodeArt> }
+
+        val diskHit = readDiskStills(key)
+        if (diskHit != null && diskHit.second) {
+            putMemory(key, diskHit.first)
+            return diskHit.first
+        }
 
         val body = request("tv/$tmdbId/season/$season", emptyMap())
         val episodes = body
@@ -227,7 +346,11 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
             .orEmpty()
 
         if (episodes.isEmpty()) {
-            cache[key] = MISS
+            diskHit?.first?.let { stale ->
+                putMemory(key, stale)
+                return stale
+            }
+            putMemory(key, MISS)
             return emptyMap()
         }
 
@@ -242,7 +365,8 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
                 runtimeMinutes = episode.runtime,
             )
         }
-        cache[key] = art
+        putMemory(key, art)
+        writeDiskStills(key, art)
         return art
     }
 
@@ -262,7 +386,7 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
         val key = "recs:${type.path}:$tmdbId"
 
         @Suppress("UNCHECKED_CAST")
-        cache[key]?.let {
+        getFreshMemory(key)?.let {
             return if (it === MISS) emptyList() else it as List<TmdbSuggestion>
         }
 
@@ -283,7 +407,7 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
                 )
             }
 
-        cache[key] = results.ifEmpty { MISS }
+        putMemory(key, results.ifEmpty { MISS })
         return results
     }
 
@@ -303,7 +427,7 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
      */
     suspend fun extras(id: Int, type: TmdbType, country: String): TmdbExtras {
         val key = "extras:${type.path}:$id:$country"
-        cache[key]?.let { return it as? TmdbExtras ?: TmdbExtras() }
+        getFreshMemory(key)?.let { return it as? TmdbExtras ?: TmdbExtras() }
 
         val body = request(
             path = "${type.path}/$id",
@@ -319,7 +443,7 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
             ?.toExtras(country)
             ?: TmdbExtras()
 
-        cache[key] = extras
+        putMemory(key, extras)
         return extras
     }
 
@@ -602,6 +726,7 @@ class TmdbApi(private val client: HttpClient, private val apiKey: String) {
     }
 }
 
+@Serializable
 enum class TmdbType(val path: String) {
     MOVIE("movie"),
     TV("tv"),
@@ -613,12 +738,14 @@ enum class TmdbType(val path: String) {
  * [logoUrl] is null for studios TMDB has no logo for, which is common for smaller
  * ones - the name is always usable, the logo is not.
  */
+@Serializable
 data class TmdbStudio(
     val name: String,
     val logoUrl: String?,
 )
 
 /** Artwork and metadata merged onto an extension entry. */
+@Serializable
 data class TmdbArtwork(
     val tmdbId: Int,
     val type: TmdbType,
@@ -668,6 +795,7 @@ data class TmdbSuggestion(
     val isMovie: Boolean,
 )
 
+@Serializable
 data class TmdbEpisodeArt(
     val number: Int,
     val name: String,
@@ -676,6 +804,18 @@ data class TmdbEpisodeArt(
     val airDate: String?,
     val rating: Double,
     val runtimeMinutes: Int?,
+)
+
+@Serializable
+private data class CachedTmdbArtwork(
+    val savedAtMs: Long,
+    val artwork: TmdbArtwork,
+)
+
+@Serializable
+private data class CachedTmdbStills(
+    val savedAtMs: Long,
+    val stills: List<TmdbEpisodeArt>,
 )
 
 // ---------------------------------------------------------------- wire format

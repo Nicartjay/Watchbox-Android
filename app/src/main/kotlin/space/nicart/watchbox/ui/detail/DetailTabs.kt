@@ -1,7 +1,11 @@
 package space.nicart.watchbox.ui.detail
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,66 +23,52 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.adaptiveFocus
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.wb
-import space.nicart.watchbox.data.remote.TmdbVideo
-import space.nicart.watchbox.ui.components.WbAsyncImage
-import androidx.compose.ui.res.stringResource
-import androidx.compose.material.icons.rounded.Star
 import space.nicart.watchbox.data.remote.ProviderKind
 import space.nicart.watchbox.data.remote.TmdbExtras
-import space.nicart.watchbox.data.remote.TmdbReview
 import space.nicart.watchbox.data.remote.TmdbProvider
-import androidx.compose.animation.animateContentSize
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import space.nicart.watchbox.data.remote.TmdbReview
+import space.nicart.watchbox.data.remote.TmdbVideo
+import space.nicart.watchbox.ui.components.WbAsyncImage
 
-/**
- * Which list the detail page is showing beneath the synopsis.
- *
- * A tab strip rather than two stacked sections: trailers are a browsing activity and
- * episodes are the reason the page exists, so stacking them would push the episode list
- * below a rail most people scroll straight past.
- */
+/** Which list the detail page is showing beneath the synopsis. */
 enum class DetailTab { EPISODES, VIDEOS }
 
-/**
- * One block of episodes, for titles long enough that a single list is unusable.
- *
- * One Piece runs past a thousand episodes; a flat list there is a scroll with no landmarks.
- * Ranges give the list a coarse index without a search box.
- */
+/** One block of episodes, for titles long enough that a single list is unusable. */
 data class EpisodeRange(val label: String, val fromIndex: Int, val toIndex: Int)
 
 /**
  * Splits [count] episodes into blocks of [size], or returns empty when it is not worth it.
- *
- * Deliberately returns nothing at or below the threshold: a "1-50" chip on a 24-episode
- * season is a control that does nothing, and the absence of chips is itself the signal that
- * the whole list is already on screen.
- *
- * Labels are one-based because episode numbering is, even though the indices are not.
  */
 fun episodeRanges(
     count: Int,
@@ -100,12 +90,7 @@ fun episodeRanges(
 /** How many episodes go in one block, and the threshold for offering blocks at all. */
 const val EPISODE_RANGE_SIZE = 50
 
-/**
- * Tab strip for the episode and video lists.
- *
- * Videos are omitted rather than shown empty: most source-only titles have no TMDB match,
- * so an always-present tab would usually lead nowhere.
- */
+/** Soft-rounded segmented tab strip for Episodes and Trailers/Videos. */
 @Composable
 fun DetailTabRow(
     selected: DetailTab,
@@ -115,8 +100,6 @@ fun DetailTabRow(
     horizontalPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = MaterialTheme.wb
-
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -125,6 +108,7 @@ fun DetailTabRow(
     ) {
         DetailTabChip(
             label = stringResource(R.string.detail_episodes),
+            icon = Icons.Rounded.VideoLibrary,
             selected = selected == DetailTab.EPISODES,
             onClick = { onSelect(DetailTab.EPISODES) },
         )
@@ -132,6 +116,7 @@ fun DetailTabRow(
         if (showVideos) {
             DetailTabChip(
                 label = stringResource(R.string.detail_videos_count, videoCount),
+                icon = Icons.Rounded.OndemandVideo,
                 selected = selected == DetailTab.VIDEOS,
                 onClick = { onSelect(DetailTab.VIDEOS) },
             )
@@ -140,27 +125,65 @@ fun DetailTabRow(
 }
 
 @Composable
-private fun DetailTabChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun DetailTabChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: ImageVector? = null,
+) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
+    val chipShape = RoundedCornerShape(10.dp)
 
-    Box(
+    val bg by animateColorAsState(
+        targetValue = if (selected) tokens.colors.accent.copy(alpha = 0.18f) else tokens.colors.surfaceCard,
+        animationSpec = tween(160),
+        label = "detailTabBg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (selected) tokens.colors.accent.copy(alpha = 0.48f) else tokens.colors.borderSubtle,
+        animationSpec = tween(160),
+        label = "detailTabBorder",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) tokens.colors.textPrimary else tokens.colors.textSecondary,
+        animationSpec = tween(160),
+        label = "detailTabText",
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) tokens.colors.accent else tokens.colors.textMuted,
+        animationSpec = tween(160),
+        label = "detailTabIcon",
+    )
+
+    Row(
         modifier = Modifier
-            .adaptiveFocus(interaction, RoundedCornerShape(40.dp), scale = false)
-            .clip(RoundedCornerShape(40.dp))
-            .background(if (selected) tokens.colors.textPrimary else tokens.colors.surfaceCard)
+            .adaptiveFocus(interaction, chipShape, scale = false)
+            .clip(chipShape)
+            .background(bg)
+            .border(1.dp, border, chipShape)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(16.dp),
+            )
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) tokens.colors.background else tokens.colors.textSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = textColor,
         )
     }
 }
@@ -193,16 +216,7 @@ fun EpisodeRangeRow(
     }
 }
 
-/**
- * Trailer rail.
- *
- * Every TMDB video is a YouTube link and the payload carries no direct stream, so tapping
- * one hands off to whatever plays YouTube on the device. Media3 cannot play a watch page,
- * so trailers use the YouTube app/browser, not the source-verification WebView.
- *
- * Thumbnails come from YouTube's own image host rather than TMDB, which publishes none for
- * videos - so they cost no API key and no extra request.
- */
+/** Trailer rail with bordered 16:9 cards and soft-rounded accent play tiles. */
 @Composable
 fun VideoRail(
     videos: List<TmdbVideo>,
@@ -225,12 +239,15 @@ fun VideoRail(
 private fun VideoCard(video: TmdbVideo, onClick: () -> Unit) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
+    val cardShape = RoundedCornerShape(12.dp)
+    val playShape = RoundedCornerShape(10.dp)
+    val tagShape = RoundedCornerShape(6.dp)
 
     Column(
         modifier = Modifier
             .width(VIDEO_CARD_WIDTH)
-            .adaptiveFocus(interaction, RoundedCornerShape(12.dp), scale = false)
-            .clip(RoundedCornerShape(12.dp))
+            .adaptiveFocus(interaction, cardShape, scale = false)
+            .clip(cardShape)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -241,8 +258,9 @@ private fun VideoCard(video: TmdbVideo, onClick: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(tokens.colors.surfaceCard),
+                .clip(cardShape)
+                .background(tokens.colors.surfaceCard)
+                .border(1.dp, tokens.colors.borderSubtle, cardShape),
         ) {
             WbAsyncImage(
                 url = video.thumbnailUrl,
@@ -251,31 +269,51 @@ private fun VideoCard(video: TmdbVideo, onClick: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // A scrim under the play badge, so a bright frame does not swallow it.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.4f to tokens.colors.background.copy(alpha = 0f),
-                            1f to tokens.colors.background.copy(alpha = 0.55f),
+                            0.35f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.62f),
                         ),
                     ),
             )
 
+            if (video.type.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .clip(tagShape)
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), tagShape)
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = video.type.uppercase(),
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(tokens.colors.textPrimary.copy(alpha = 0.92f)),
+                    .size(42.dp)
+                    .clip(playShape)
+                    .background(tokens.colors.accent.copy(alpha = 0.94f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = null,
-                    tint = tokens.colors.background,
-                    modifier = Modifier.size(24.dp),
+                    tint = tokens.colors.onAccent,
+                    modifier = Modifier.size(26.dp),
                 )
             }
         }
@@ -285,33 +323,17 @@ private fun VideoCard(video: TmdbVideo, onClick: () -> Unit) {
         Text(
             text = video.name,
             style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
             color = tokens.colors.textPrimary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-
-        Text(
-            text = video.type,
-            style = MaterialTheme.typography.labelSmall,
-            color = tokens.colors.textMuted,
-            maxLines = 1,
-        )
     }
 }
 
-/** Wide enough for a legible 16:9 thumbnail without dominating the page. */
-private val VIDEO_CARD_WIDTH = 240.dp
+private val VIDEO_CARD_WIDTH = 248.dp
 
-/**
- * Where a title can legally be watched, in the viewer's own country.
- *
- * Country-specific by necessity: TMDB carries 129 of them and the answers differ
- * substantially - one service in PH against seven in US for the same title - so showing
- * another region's list would misrepresent what is actually available.
- *
- * Kinds are grouped rather than mixed, because they are not interchangeable: a subscription
- * title is watchable now, one under Buy is not.
- */
+/** Framed streaming availability card in the viewer's own country. */
 @Composable
 fun ProviderSection(
     extras: TmdbExtras,
@@ -320,12 +342,8 @@ fun ProviderSection(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
+    val cardShape = RoundedCornerShape(14.dp)
 
-    // Two groups, split by what the viewer can do rather than by TMDB's five buckets.
-    //
-    // Watch is anything already available - a subscription or a free ad-supported tier -
-    // and Buy is anything that costs money per title, rent or purchase. That is the
-    // distinction that changes the decision; "flatrate versus ads" does not.
     val watch = extras.providers.filter {
         it.kind == ProviderKind.STREAM || it.kind == ProviderKind.FREE
     }
@@ -333,88 +351,90 @@ fun ProviderSection(
         it.kind == ProviderKind.RENT || it.kind == ProviderKind.BUY
     }
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        DetailSectionTitle(
-            title = stringResource(R.string.detail_where_to_watch),
-            isTablet = isTablet,
-            modifier = Modifier.padding(horizontal = horizontalPadding),
-        )
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding)
+            .clip(cardShape)
+            .background(tokens.colors.surfaceCard)
+            .border(1.dp, tokens.colors.borderSubtle, cardShape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            DetailSectionTitle(
+                title = stringResource(R.string.detail_where_to_watch),
+                isTablet = isTablet,
+            )
 
-        Text(
-            text = stringResource(R.string.detail_provider_country, extras.providerCountry),
-            style = MaterialTheme.typography.labelSmall,
-            color = tokens.colors.textMuted,
-            modifier = Modifier
-                .padding(horizontal = horizontalPadding)
-                .padding(top = 2.dp, bottom = 10.dp),
-        )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(tokens.colors.surfaceElevated)
+                    .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_provider_country, extras.providerCountry),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.colors.textSecondary,
+                )
+            }
+        }
 
-        // One row per group, label and logos together on the same line.
-        //
-        // Cards in columns put the label above its logos and forced the two groups to share
-        // the width, so a title on six services squeezed them into half a screen. A row per
-        // group gives the logos the full width and keeps the label as a short prefix.
-        //
-        // A group with nothing is omitted rather than labelled empty: whatever is shown is
-        // what exists.
         if (watch.isNotEmpty()) {
             ProviderRow(
                 label = stringResource(R.string.provider_column_watch),
                 providers = watch,
-                horizontalPadding = horizontalPadding,
             )
         }
         if (buy.isNotEmpty()) {
             ProviderRow(
                 label = stringResource(R.string.provider_column_buy),
                 providers = buy,
-                horizontalPadding = horizontalPadding,
             )
         }
     }
 }
 
-/**
- * One group's label and its provider logos, on a single line.
- *
- * Scrolls horizontally rather than wrapping: the row now has the full width, and a title on
- * a dozen services should not push the episode list down the page.
- */
 @Composable
 private fun ProviderRow(
     label: String,
     providers: List<TmdbProvider>,
-    horizontalPadding: Dp,
 ) {
     val tokens = MaterialTheme.wb
+    val logoShape = RoundedCornerShape(10.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = horizontalPadding)
-            .padding(bottom = 10.dp),
+            .horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = tokens.colors.textSecondary,
+            text = label.uppercase(),
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            letterSpacing = 0.7.sp,
+            fontWeight = FontWeight.Bold,
+            color = tokens.colors.textMuted,
             maxLines = 1,
-            // Fixed so the logos line up between the two rows regardless of label length.
             modifier = Modifier.width(PROVIDER_LABEL_WIDTH),
         )
 
         providers.take(MAX_PROVIDERS_PER_ROW).forEach { provider ->
-            // The logo alone, with the name as its description: these are recognisable
-            // marks, and a name beside each doubles the row's width for no gain.
             Box(
                 modifier = Modifier
                     .size(PROVIDER_LOGO_SIZE)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(tokens.colors.surfaceCard),
+                    .clip(logoShape)
+                    .background(tokens.colors.surfaceElevated)
+                    .border(1.dp, tokens.colors.borderSubtle, logoShape),
             ) {
                 WbAsyncImage(
                     url = provider.logoUrl,
@@ -428,13 +448,7 @@ private fun ProviderRow(
     }
 }
 
-/**
- * Viewer reviews from TMDB.
- *
- * Phone only, by deliberate choice - see the call site. Each review is capped rather than
- * expandable: they run to thousands of characters, and a page that grows by a screenful per
- * review buries everything below it.
- */
+/** Bordered TMDB viewer review cards with soft-rounded avatar frames and score tags. */
 @Composable
 fun ReviewSection(
     reviews: List<TmdbReview>,
@@ -443,10 +457,14 @@ fun ReviewSection(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
+    val cardShape = RoundedCornerShape(14.dp)
+    val avatarShape = RoundedCornerShape(10.dp)
+    val ratingShape = RoundedCornerShape(6.dp)
 
     Column(modifier = modifier.fillMaxWidth()) {
         DetailSectionTitle(
             title = stringResource(R.string.detail_reviews),
+            badge = "${reviews.size}",
             isTablet = isTablet,
             modifier = Modifier
                 .padding(horizontal = horizontalPadding)
@@ -459,8 +477,9 @@ fun ReviewSection(
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPadding)
                     .padding(bottom = 12.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(cardShape)
                     .background(tokens.colors.surfaceCard)
+                    .border(1.dp, tokens.colors.borderSubtle, cardShape)
                     .padding(14.dp),
             ) {
                 Row(
@@ -469,9 +488,10 @@ fun ReviewSection(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(tokens.colors.surface),
+                            .size(34.dp)
+                            .clip(avatarShape)
+                            .background(tokens.colors.surfaceElevated)
+                            .border(1.dp, tokens.colors.borderSubtle, avatarShape),
                     ) {
                         WbAsyncImage(
                             url = review.avatarUrl,
@@ -485,17 +505,20 @@ fun ReviewSection(
                     Text(
                         text = review.author,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = tokens.colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
 
-                    // Only when the reviewer actually scored it. TMDB leaves this null for
-                    // a text-only review, and rendering "0/10" would invent a verdict.
                     review.rating?.let { rating ->
                         Row(
+                            modifier = Modifier
+                                .clip(ratingShape)
+                                .background(tokens.colors.warning.copy(alpha = 0.14f))
+                                .border(1.dp, tokens.colors.warning.copy(alpha = 0.35f), ratingShape)
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
@@ -503,41 +526,27 @@ fun ReviewSection(
                                 imageVector = Icons.Rounded.Star,
                                 contentDescription = null,
                                 tint = tokens.colors.warning,
-                                modifier = Modifier.size(13.dp),
+                                modifier = Modifier.size(12.dp),
                             )
                             Text(
-                                text = "$rating",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "$rating/10",
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
+                                fontWeight = FontWeight.Bold,
                                 color = tokens.colors.warning,
                             )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
 
-                // Collapsed by default, expandable in place.
-                //
-                // Reviews run to thousands of characters, so showing them all would bury
-                // everything below - but truncating with no way to read the rest makes the
-                // section decorative. Expanding in place keeps the page position.
                 var expanded by remember(review.content) { mutableStateOf(false) }
-
-                // Whether the collapsed form actually cuts anything off.
-                //
-                // Read from the real text's own layout, and only while it is collapsed: once
-                // expanded there is no overflow by definition, so the flag has to persist
-                // from the collapsed pass rather than being recomputed.
-                //
-                // An earlier version measured with a second, hidden Text at height(0.dp).
-                // That reported overflow for almost any content - a zero-height box overflows
-                // immediately - so Show more appeared on one-line reviews too.
                 var overflows by remember(review.content) { mutableStateOf(false) }
 
                 Text(
                     text = review.content,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                     color = tokens.colors.textSecondary,
                     maxLines = if (expanded) Int.MAX_VALUE else MAX_REVIEW_LINES,
                     overflow = TextOverflow.Ellipsis,
@@ -547,9 +556,8 @@ fun ReviewSection(
                     modifier = Modifier.animateContentSize(),
                 )
 
-                // Nothing to offer when the whole review already fits.
                 if (overflows) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = if (expanded) {
                             stringResource(R.string.review_show_less)
@@ -557,7 +565,7 @@ fun ReviewSection(
                             stringResource(R.string.review_show_more)
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = tokens.colors.accent,
                         modifier = Modifier.clickable { expanded = !expanded },
                     )
@@ -567,17 +575,8 @@ fun ReviewSection(
     }
 }
 
-/** Wide enough for a recognisable mark at a glance. */
 private val PROVIDER_LOGO_SIZE = 44.dp
-
-/** Wide enough that the two rows' logos align regardless of label length. */
 private val PROVIDER_LABEL_WIDTH = 56.dp
-
-/** The row scrolls, so this is a sanity cap rather than a layout constraint. */
 private const val MAX_PROVIDERS_PER_ROW = 12
-
-/** Enough to be representative without turning the page into a comment thread. */
 private const val MAX_REVIEWS = 3
-
-/** Reviews run to thousands of characters; this keeps each to a readable card. */
 private const val MAX_REVIEW_LINES = 6

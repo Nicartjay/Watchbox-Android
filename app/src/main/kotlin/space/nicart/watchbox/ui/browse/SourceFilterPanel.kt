@@ -8,7 +8,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.LocalIndication
+import space.nicart.watchbox.core.ui.LocalFoldableState
 import space.nicart.watchbox.core.ui.adaptiveFocus
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import androidx.compose.foundation.focusGroup
@@ -32,6 +34,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -40,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -138,7 +142,12 @@ fun SourceFilterPanel(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+    val foldable = LocalFoldableState.current
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+        val drawerWidth = foldable.sidePanelWidth(maxWidth, preferredMax = 420.dp)
+        val drawerShape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
+
         AnimatedVisibility(
             visible = visible,
             enter = slideInHorizontally(tween(250)) { it },
@@ -146,11 +155,13 @@ fun SourceFilterPanel(
         ) {
             Column(
                 modifier = Modifier
-                    .width(420.dp)
+                    .width(drawerWidth)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+                    .clip(drawerShape)
                     .background(tokens.colors.surfaceElevated)
+                    .border(1.dp, tokens.colors.borderStrong, drawerShape)
                     .statusBarsPadding()
+                    .navigationBarsPadding()
                     // Keeps D-pad focus inside the drawer: the content behind is still
                     // laid out and focusable, so without this Down scrolls the hidden
                     // grid and the panel can never be reached with a remote. Back and
@@ -195,17 +206,26 @@ fun SourceFilterPanel(
                     Text(
                         text = stringResource(R.string.source_filters),
                         style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
                         color = tokens.colors.textPrimary,
                         modifier = Modifier.weight(1f),
                     )
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = null,
-                        tint = tokens.colors.textMuted,
+                    Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(tokens.colors.surfaceCard)
+                            .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(10.dp))
                             .clickable(onClick = onDismiss),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            tint = tokens.colors.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(12.dp))

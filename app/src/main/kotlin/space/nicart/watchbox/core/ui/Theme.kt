@@ -106,14 +106,16 @@ private fun wbTypography(): Typography {
 @Composable
 fun WatchBoxTheme(
     appTheme: AppTheme = AppTheme.Default,
+    /** Active user-created palette when [appTheme] is [AppTheme.CUSTOM]. */
+    customPalette: CustomThemePalette? = null,
     /** Multiplier for text and spacing; see [LocalPosterScale] for posters. */
     uiScale: Float = 1f,
     /** Multiplier for poster and card sizes only. */
     posterScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
-    val tokens = remember(appTheme) { wbThemeTokens(appTheme) }
-    val palette = remember(appTheme) { paletteFor(appTheme) }
+    val tokens = remember(appTheme, customPalette) { wbThemeTokens(appTheme, customPalette) }
+    val palette = remember(appTheme, customPalette) { paletteFor(appTheme, customPalette) }
     val typography = remember { wbTypography() }
     val typeScale = remember { wbTypeScale() }
 
@@ -157,17 +159,26 @@ fun WatchBoxTheme(
     // Divided by the scale: raising the scale makes every dp physically larger, so the
     // window holds proportionally fewer of them. Using the unscaled width would keep
     // showing seven columns on a screen that now only fits four.
-    val rawWidthDp = LocalConfiguration.current.screenWidthDp
+    val config = LocalConfiguration.current
+    val rawWidthDp = config.screenWidthDp
+    val rawHeightDp = config.screenHeightDp
     val widthDp = (rawWidthDp / uiScale).toInt()
+    val heightDp = (rawHeightDp / uiScale).toInt()
 
     val layoutMetrics = remember(widthDp) {
         layoutMetricsFor(detectFormFactor(context, widthDp), widthDp)
     }
+    val foldableState = rememberFoldableState(
+        widthDp = widthDp,
+        heightDp = heightDp,
+        isTv = layoutMetrics.isTv,
+    )
 
     CompositionLocalProvider(
         LocalWbTokens provides tokens,
         LocalWbTypeScale provides typeScale,
         LocalLayoutMetrics provides layoutMetrics,
+        LocalFoldableState provides foldableState,
         LocalPosterScale provides posterScale,
         LocalDensity provides fixedDensity,
         LocalRippleConfiguration provides RippleConfiguration(color = Color.Black),

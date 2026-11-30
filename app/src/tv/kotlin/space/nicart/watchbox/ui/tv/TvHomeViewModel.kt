@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import space.nicart.watchbox.data.local.WatchBoxStore
 import space.nicart.watchbox.data.local.WatchHistoryEntry
+import space.nicart.watchbox.data.local.WatchlistEntry
 import space.nicart.watchbox.domain.AnimeCard
 import space.nicart.watchbox.domain.AnimeRepository
 import space.nicart.watchbox.domain.friendlyMessage
@@ -194,11 +195,30 @@ class TvHomeViewModel(
             initialValue = emptyList(),
         )
 
+    /** Saved watchlist titles across standard sources, surfaced directly on TV/tablet Home. */
+    val myList: StateFlow<List<WatchlistEntry>> = combine(
+        store.watchlist,
+        extensions.installed,
+    ) { watchlist, _ ->
+        watchlist
+            .filterNot { extensions.isShortReelsSource(it.sourceId, it.sourceName) }
+            .sortedByDescending { it.addedAt }
+    }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
+
     private var loadJob: Job? = null
     private var playJob: Job? = null
 
     fun removeFromHistory(key: String) {
         viewModelScope.launch { store.removeHistory(key) }
+    }
+
+    fun removeFromWatchlist(entry: WatchlistEntry) {
+        viewModelScope.launch { store.toggleWatchlist(entry) }
     }
 
     /**

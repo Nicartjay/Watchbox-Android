@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -29,62 +30,44 @@ import space.nicart.watchbox.core.ui.wbType
 import space.nicart.watchbox.domain.formatTimecode
 import kotlin.math.abs
 
-/**
- * Feedback for a double-tap seek: where playback landed, and by how much it moved.
- *
- * A double-tap on a still frame is otherwise invisible - the picture may not change perceptibly,
- * so there is no way to tell a registered tap from an ignored one, or to know how far a run of
- * taps has travelled.
- *
- * The accumulated total is shown, not a flat ±10s: tapping four times quickly reads as "+40s",
- * which is the number the viewer actually cares about.
- *
- * Side placement is the caller's business - it aligns this within the player Box - so nothing
- * here needs to know which half was tapped.
- */
+/** Frosted soft-rounded HUD card for double-tap seek jumps. */
 @Composable
 fun SeekTapIndicator(
-    /** Signed accumulated offset in milliseconds; zero hides the indicator. */
     accumulatedMs: Long,
-    /** Position seeked to, for the absolute timecode. */
     positionMs: Long,
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
     val type = MaterialTheme.wbType
+    val cardShape = RoundedCornerShape(14.dp)
 
     AnimatedVisibility(
         visible = accumulatedMs != 0L,
         enter = fadeIn(tween(90)),
-        // Lingers so the final value of a rapid run of taps stays readable after the last one.
         exit = fadeOut(tween(340)),
         modifier = modifier,
     ) {
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color.Black.copy(alpha = 0.62f))
-                .padding(horizontal = 22.dp, vertical = 16.dp),
+                .clip(cardShape)
+                .background(Color.Black.copy(alpha = 0.74f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), cardShape)
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(
-                // Mirrors the direction of travel rather than the side tapped. They agree in
-                // normal use, but a seek clamped at either end does not move the way the tap
-                // implied, and the arrow should not claim otherwise.
                 imageVector = if (accumulatedMs < 0) {
                     Icons.Rounded.Replay10
                 } else {
                     Icons.Rounded.Forward10
                 },
                 contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(34.dp),
+                tint = tokens.colors.accent,
+                modifier = Modifier.size(30.dp),
             )
 
             Text(
-                // Signed, because a run of taps in one direction is the case worth reporting:
-                // "+30s" is more use than three separate "+10s" flashes.
                 text = buildString {
                     append(if (accumulatedMs < 0) '-' else '+')
                     append(abs(accumulatedMs) / 1000)
@@ -97,8 +80,6 @@ fun SeekTapIndicator(
             )
 
             Text(
-                // The absolute position, so a long seek can be judged against the runtime
-                // rather than only as a relative jump.
                 text = formatTimecode(positionMs),
                 style = type.labelSm,
                 color = tokens.colors.textSecondary,
@@ -108,16 +89,6 @@ fun SeekTapIndicator(
     }
 }
 
-/**
- * Folds a new double-tap into the running total.
- *
- * Reversing direction starts over rather than netting off. A backward tap after three forward
- * ones is a correction, not part of the same run - reporting the net "+20s" would answer a
- * question nobody asked, and could even read as "+0s" and look like the tap was ignored.
- *
- * Top-level so the rule can be tested directly: it is one comparison, and getting the sign
- * wrong produces a readout that quietly disagrees with where playback actually landed.
- */
 internal fun accumulateSeekTap(currentMs: Long, deltaMs: Long): Long {
     val sameDirection = currentMs == 0L || (currentMs < 0) == (deltaMs < 0)
     return if (sameDirection) currentMs + deltaMs else deltaMs

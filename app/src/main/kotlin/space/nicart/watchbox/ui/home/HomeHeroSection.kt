@@ -5,6 +5,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,13 +17,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -45,15 +47,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import kotlinx.coroutines.delay
 import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.domain.AnimeCard
@@ -62,66 +64,66 @@ import space.nicart.watchbox.ui.components.WbSkeletonBlock
 import kotlin.math.absoluteValue
 
 /**
- * The home hero pager.
+ * Cinema-grade home spotlight pager.
  *
- * Ported from NuvioMobile `features/home/components/HomeHeroSection.kt`:
- *  - auto-advances every 8000ms;
- *  - clipped with 28dp bottom corners;
- *  - backdrop base scale 1.14, horizontal parallax 0.055, content parallax 0.18;
- *  - two stacked scrims — a full-height 4-stop gradient plus a 220dp bottom fade;
- *  - logo at 62% width / 2.6 aspect, falling back to bold display text;
- *  - meta line separated by 4dp dots;
- *  - a white "View Details" pill;
- *  - page dots that stretch from 8dp to 32dp when active.
+ * Full-bleed auto-advancing showcase with parallax depth, frosted spotlight source badge,
+ * soft-rounded glass metadata tags, accent-driven primary CTA, and segmented dwell progress bars.
  */
 private const val HERO_AUTO_SCROLL_MS = 8_000L
 private const val HERO_BACKGROUND_SCALE = 1.14f
 private const val HERO_HORIZONTAL_PARALLAX = 0.055f
 private const val HERO_CONTENT_PARALLAX = 0.18f
 
-/** Phone hero metrics (`HomeHeroSection.kt:458-537`). */
+/** Phone, unfolded foldable, and tablet hero metrics. */
 data class HeroLayout(
     val height: Dp,
     val horizontalPadding: Dp,
     val verticalPadding: Dp,
     val bottomFadeHeight: Dp,
     val logoWidthFraction: Float,
+    val isWide: Boolean = false,
 )
 
 @Composable
 fun rememberHeroLayout(maxWidth: Dp, maxHeight: Dp): HeroLayout = remember(maxWidth, maxHeight) {
     when {
         maxWidth >= 1200.dp -> HeroLayout(
-            height = (maxWidth.value * 0.42f).dp.coerceIn(360.dp, 440.dp),
+            height = (maxWidth.value * 0.42f).dp.coerceIn(380.dp, 460.dp),
             horizontalPadding = 56.dp,
             verticalPadding = 22.dp,
             bottomFadeHeight = 190.dp,
-            logoWidthFraction = 0.58f,
+            logoWidthFraction = 0.48f,
+            isWide = true,
         )
 
         maxWidth >= 840.dp -> HeroLayout(
-            height = (maxWidth.value * 0.46f).dp.coerceIn(340.dp, 420.dp),
-            horizontalPadding = 40.dp,
+            height = (maxHeight.value * 0.54f).dp.coerceIn(380.dp, 470.dp),
+            horizontalPadding = 36.dp,
             verticalPadding = 20.dp,
-            bottomFadeHeight = 180.dp,
-            logoWidthFraction = 0.56f,
+            bottomFadeHeight = 190.dp,
+            logoWidthFraction = 0.48f,
+            isWide = true,
         )
 
         maxWidth >= 600.dp -> HeroLayout(
-            height = (maxWidth.value * 0.58f).dp.coerceIn(320.dp, 380.dp),
-            horizontalPadding = 32.dp,
+            // Unfolded foldable inner screen (600..839dp): wide cinema proportion that clears
+            // the floating top bar cleanly without cropping or stretching portrait artwork.
+            height = (maxHeight.value * 0.56f).dp.coerceIn(380.dp, 490.dp),
+            horizontalPadding = 28.dp,
             verticalPadding = 18.dp,
-            bottomFadeHeight = 170.dp,
-            logoWidthFraction = 0.54f,
+            bottomFadeHeight = 190.dp,
+            logoWidthFraction = 0.48f,
+            isWide = true,
         )
 
         else -> HeroLayout(
-            // Phone: 82% of viewport height, clamped 360..760dp.
-            height = (maxHeight.value * 0.82f).dp.coerceIn(360.dp, 760.dp),
-            horizontalPadding = 24.dp,
+            // Phone: tall full-bleed portrait showcase (84% of viewport height, clamped 520..780dp).
+            height = (maxHeight.value * 0.84f).dp.coerceIn(520.dp, 780.dp),
+            horizontalPadding = 20.dp,
             verticalPadding = 16.dp,
-            bottomFadeHeight = 220.dp,
-            logoWidthFraction = 0.62f,
+            bottomFadeHeight = 250.dp,
+            logoWidthFraction = 0.66f,
+            isWide = false,
         )
     }
 }
@@ -132,29 +134,17 @@ fun HomeHeroSection(
     onOpen: (AnimeCard) -> Unit,
     modifier: Modifier = Modifier,
     onMoreInfo: ((AnimeCard) -> Unit)? = null,
+    viewportHeight: Dp = Dp.Unspecified,
 ) {
     if (items.isEmpty()) return
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val layout = rememberHeroLayout(maxWidth, maxHeight)
+        val effectiveHeight = if (viewportHeight != Dp.Unspecified) viewportHeight else maxHeight
+        val layout = rememberHeroLayout(maxWidth, effectiveHeight)
         val pagerState = rememberPagerState(pageCount = { items.size })
-
-        // Captured here: BoxWithConstraints' receiver is not in scope inside the pager's
-        // page lambda, and the panel's own shape is what decides which artwork fits it.
-        val heroIsPortrait = layout.height > maxWidth
-
-        // How far through the current slide's dwell time we are, 0..1.
-        //
-        // Animated rather than sampled on a timer: one animation drives the fill for
-        // the whole dwell, so the indicator cannot drift out of step with the pager
-        // the way a separately-ticking progress value would.
+        val heroIsPortrait = !layout.isWide && layout.height > maxWidth
         val dwellProgress = remember { Animatable(0f) }
 
-        // Auto-advance, restarted whenever the user lands on a new page.
-        //
-        // The fill and the page turn are the same effect, so the bar always completes
-        // exactly as the slide changes. Keyed on `settledPage`, so a manual swipe
-        // restarts the dwell instead of inheriting the previous slide's remainder.
         LaunchedEffect(pagerState.settledPage, items.size) {
             if (items.size <= 1) return@LaunchedEffect
             dwellProgress.snapTo(0f)
@@ -165,16 +155,7 @@ fun HomeHeroSection(
                     easing = LinearEasing,
                 ),
             )
-
-            // Cleared before the page turns, not after it lands.
-            //
-            // `settledPage` only changes once the scroll has finished, so this effect
-            // cannot restart until then. Leaving the value at 1f across the transition
-            // made the incoming pill grow fully white and then drop to its empty track
-            // the moment the scroll settled. Zeroing it here means nothing is filled
-            // while the slide is moving.
             dwellProgress.snapTo(0f)
-
             val next = (pagerState.settledPage + 1) % items.size
             pagerState.animateScrollToPage(next)
         }
@@ -183,7 +164,7 @@ fun HomeHeroSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(layout.height)
-                .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
+                .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)),
         ) {
             HorizontalPager(
                 state = pagerState,
@@ -200,19 +181,41 @@ fun HomeHeroSection(
             }
 
             if (items.size > 1) {
-                HeroPageIndicators(
-                    pagerState = pagerState,
-                    count = items.size,
-                    progress = { dwellProgress.value },
-                    // Bottom-start, inset by the same horizontal padding as the
-                    // content column so the dots line up with the logo above them.
+                Row(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
                         .padding(
                             start = layout.horizontalPadding,
+                            end = layout.horizontalPadding,
                             bottom = layout.verticalPadding,
                         ),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    HeroPageIndicators(
+                        pagerState = pagerState,
+                        count = items.size,
+                        progress = { dwellProgress.value },
+                    )
+
+                    val tokens = MaterialTheme.wb
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / ${items.size}",
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.colors.textSecondary,
+                        )
+                    }
+                }
             }
         }
     }
@@ -229,25 +232,14 @@ private fun HeroPage(
     pageOffset: Float,
     onOpen: () -> Unit,
     onMoreInfo: (() -> Unit)? = null,
-    /**
-     * True when the panel is taller than it is wide.
-     *
-     * Decides which artwork fills it. Measured rather than inferred from form factor: a
-     * tablet in portrait wants the same treatment as a phone, and a phone in landscape
-     * wants the backdrop.
-     */
     isPortrait: Boolean = true,
 ) {
     val tokens = MaterialTheme.wb
     val background = MaterialTheme.colorScheme.background
     val fade = (1f - pageOffset.absoluteValue).coerceIn(0f, 1f)
+    val buttonShape = RoundedCornerShape(12.dp)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // A textless portrait poster in a portrait panel, a wide backdrop in a landscape
-        // one. A 16:9 backdrop in the phone's ~0.55:1 hero loses about 69% of its width to
-        // the crop, usually including whatever the shot was framed around.
-        //
-        // Over-scaled either way so parallax never exposes an edge.
         WbAsyncImage(
             url = if (isPortrait) item.portraitHeroImage else item.heroImage,
             contentDescription = item.title,
@@ -262,21 +254,39 @@ private fun HeroPage(
                 },
         )
 
-        // --- scrim 1: full-height 4-stop wash (`HomeHeroSection.kt:216-229`)
+        // Full-height cinematic vignette: subtle top protection for status bar + floating brand bar,
+        // rich lower darkening for crisp text contrast.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to background.copy(alpha = 0.02f),
-                        0.35f to background.copy(alpha = 0.12f),
-                        0.65f to background.copy(alpha = 0.34f),
-                        1.0f to background.copy(alpha = 0.78f),
+                        0.0f to background.copy(alpha = 0.58f),
+                        0.22f to background.copy(alpha = 0.08f),
+                        0.55f to background.copy(alpha = 0.28f),
+                        0.82f to background.copy(alpha = 0.78f),
+                        1.0f to background.copy(alpha = 0.96f),
                     ),
                 ),
         )
 
-        // --- scrim 2: bottom fade to solid so rails blend in
+        // Left-weighted vignette on unfolded foldables and tablets keeps copy crisp while
+        // showcasing the wide backdrop on the right half.
+        if (layout.isWide) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to background.copy(alpha = 0.88f),
+                            0.52f to background.copy(alpha = 0.42f),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
+
+        // Deep bottom blend into the true-black canvas so shelves feel continuous.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -289,40 +299,33 @@ private fun HeroPage(
                 ),
         )
 
-        // --- content
+        // Foreground spotlight stack (left-constrained on unfolded foldables so text and CTAs
+        // sit cleanly on one side instead of stretching across the center hinge).
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
+                .align(Alignment.BottomStart)
+                .then(if (layout.isWide) Modifier.widthIn(max = 500.dp) else Modifier.fillMaxWidth())
                 .padding(
                     horizontal = layout.horizontalPadding,
                     vertical = layout.verticalPadding,
                 )
-                .padding(bottom = 28.dp)
+                .padding(bottom = 26.dp)
                 .graphicsLayer {
                     translationX = -pageOffset * size.width * HERO_CONTENT_PARALLAX
                     alpha = fade
                 },
-            // Left-aligned rather than centred: the logo, meta and synopsis read as a
-            // block this way, and a centred multi-line synopsis is noticeably harder
-            // to scan.
             horizontalAlignment = Alignment.Start,
         ) {
-            // Nuvio shows a transparent title logo at 62% width / 2.6 aspect and
-            // falls back to bold display text when none exists.
             if (item.logoUrl != null) {
                 WbAsyncImage(
                     url = item.logoUrl,
                     contentDescription = item.title,
                     contentScale = ContentScale.Fit,
-                    // Fit letterboxes inside the 2.6 box, and a centred logo reads as
-                    // an indent next to the left-aligned text below it.
                     alignment = Alignment.CenterStart,
-                    // The logo sits over the backdrop: a filled placeholder would
-                    // cover the artwork with a solid block while it loads.
                     transparentPlaceholder = true,
                     modifier = Modifier
-                        .fillMaxWidth(layout.logoWidthFraction)
+                        .fillMaxWidth(if (layout.isWide) 0.76f else layout.logoWidthFraction)
+                        .heightIn(max = if (layout.isWide) 82.dp else 116.dp)
                         .aspectRatio(2.6f),
                 )
             } else {
@@ -330,6 +333,7 @@ private fun HeroPage(
                     text = item.title,
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.6).sp,
                     color = tokens.colors.textPrimary,
                     textAlign = TextAlign.Start,
                     maxLines = 2,
@@ -337,11 +341,8 @@ private fun HeroPage(
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // Pill-shaped facts: score, year, type. Each is omitted when unknown
-            // rather than shown as a placeholder - a row of "N/A" chips is worse
-            // than a shorter row.
             HeroFactRow(card = item)
 
             if (item.genres.isNotEmpty()) {
@@ -354,64 +355,76 @@ private fun HeroPage(
                 Text(
                     text = item.overview,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.textPrimary.copy(alpha = 0.82f),
+                    color = tokens.colors.textPrimary.copy(alpha = 0.84f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
 
             Row(
+                modifier = if (layout.isWide) Modifier else Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // White pill CTA: onBackground fill with background-coloured label.
+                // Primary accent CTA
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(40.dp))
-                        .background(tokens.colors.textPrimary)
+                        .then(if (layout.isWide) Modifier else Modifier.weight(1f))
+                        .clip(buttonShape)
+                        .background(tokens.colors.accent)
                         .clickable(onClick = onOpen)
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                        .padding(
+                            horizontal = if (layout.isWide) 24.dp else 18.dp,
+                            vertical = 13.dp,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = tokens.colors.background,
-                        modifier = Modifier.size(20.dp),
+                        tint = tokens.colors.onAccent,
+                        modifier = Modifier.size(21.dp),
                     )
                     Text(
                         text = stringResource(R.string.hero_watch_now),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = tokens.colors.background,
+                        color = tokens.colors.onAccent,
+                        maxLines = 1,
                     )
                 }
 
-                // Secondary action, only when the caller wired one up.
+                // Secondary frosted glass CTA
                 onMoreInfo?.let { moreInfo ->
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(40.dp))
-                            .background(tokens.colors.textPrimary.copy(alpha = 0.18f))
+                            .then(if (layout.isWide) Modifier else Modifier.weight(1f))
+                            .clip(buttonShape)
+                            .background(Color.Black.copy(alpha = 0.50f))
+                            .border(1.dp, Color.White.copy(alpha = 0.24f), buttonShape)
                             .clickable(onClick = moreInfo)
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                            .padding(
+                                horizontal = if (layout.isWide) 22.dp else 16.dp,
+                                vertical = 13.dp,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Info,
                             contentDescription = null,
                             tint = tokens.colors.textPrimary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                         Text(
                             text = stringResource(R.string.hero_more_info),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = tokens.colors.textPrimary,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -420,12 +433,6 @@ private fun HeroPage(
     }
 }
 
-/**
- * Score / year / type pills, mirroring Anikage's hero.
- *
- * The score carries a star and the accent colour because it is the one fact a
- * viewer scans for; the rest are neutral.
- */
 @Composable
 private fun HeroFactRow(card: AnimeCard) {
     val tokens = MaterialTheme.wb
@@ -444,19 +451,18 @@ private fun HeroFactRow(card: AnimeCard) {
         )
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         facts.forEach { fact ->
             when (fact) {
-                is HeroFact.Score -> HeroPill(
+                is HeroFact.Score -> HeroTag(
                     label = "${fact.percent}%",
                     icon = Icons.Rounded.Star,
-                    // The fixed amber, not the theme accent: a score is a rating, and
-                    // the accent changes per theme - a red or purple star reads as a
-                    // warning or a brand mark rather than a rating.
                     tint = tokens.colors.warning,
+                    borderColor = tokens.colors.warning.copy(alpha = 0.36f),
+                    backgroundColor = tokens.colors.warning.copy(alpha = 0.14f),
                 )
 
-                is HeroFact.Plain -> HeroPill(label = fact.label, icon = fact.icon)
+                is HeroFact.Plain -> HeroTag(label = fact.label, icon = fact.icon)
             }
         }
     }
@@ -468,17 +474,22 @@ private sealed interface HeroFact {
 }
 
 @Composable
-private fun HeroPill(
+private fun HeroTag(
     label: String,
     icon: ImageVector,
     tint: Color? = null,
+    borderColor: Color = Color.White.copy(alpha = 0.16f),
+    backgroundColor: Color = Color.Black.copy(alpha = 0.45f),
 ) {
     val tokens = MaterialTheme.wb
+    val shape = RoundedCornerShape(8.dp)
+
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(40.dp))
-            .background(tokens.colors.textPrimary.copy(alpha = 0.14f))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .clip(shape)
+            .background(backgroundColor)
+            .border(1.dp, borderColor, shape)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -486,33 +497,37 @@ private fun HeroPill(
             imageVector = icon,
             contentDescription = null,
             tint = tint ?: tokens.colors.textPrimary.copy(alpha = 0.9f),
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(13.dp),
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            color = tint ?: tokens.colors.textPrimary.copy(alpha = 0.9f),
+            color = tint ?: tokens.colors.textPrimary.copy(alpha = 0.92f),
             maxLines = 1,
         )
     }
 }
 
-/** Up to three genre chips; more than that wraps and pushes the CTA off-screen. */
+/** Up to three genre tags; compact soft-rounded rectangles. */
 @Composable
 private fun HeroGenreRow(genres: List<String>) {
     val tokens = MaterialTheme.wb
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val chipShape = RoundedCornerShape(7.dp)
+
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         genres.take(MAX_HERO_GENRES).forEach { genre ->
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(40.dp))
-                    .background(tokens.colors.textPrimary.copy(alpha = 0.10f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .clip(chipShape)
+                    .background(Color.White.copy(alpha = 0.09f))
+                    .border(1.dp, Color.White.copy(alpha = 0.13f), chipShape)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
             ) {
                 Text(
                     text = genre,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
                     color = tokens.colors.textPrimary.copy(alpha = 0.88f),
                     maxLines = 1,
                 )
@@ -522,67 +537,12 @@ private fun HeroGenreRow(genres: List<String>) {
 }
 
 private const val MAX_HERO_GENRES = 3
-
-/** Alpha of a dot that is not the current page. */
 private const val INACTIVE_DOT_ALPHA = 0.35f
+private const val SELECTED_TRACK_ALPHA = 0.26f
 
 /**
- * Alpha of the selected pill's track.
- *
- * Dimmer than an inactive dot on purpose: the white fill drawn over it supplies the
- * contrast, and a brighter track would leave a full pill and an empty one looking
- * nearly identical.
- */
-private const val SELECTED_TRACK_ALPHA = 0.28f
-
-/**
- * `2024 • Action • Cineby`, separated by 4dp dots.
- *
- * Year and genre come from TMDB; the source name is always present so it is
- * clear which extension a title came from.
- */
-@Composable
-private fun HeroMetaRow(card: AnimeCard) {
-    val tokens = MaterialTheme.wb
-    val parts = buildList {
-        card.year?.let(::add)
-        card.genres.firstOrNull()?.let(::add)
-        card.sourceName.takeIf { it.isNotBlank() }?.let(::add)
-    }
-    if (parts.isEmpty()) return
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        parts.forEachIndexed { index, part ->
-            if (index > 0) {
-                Box(
-                    modifier = Modifier
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(tokens.colors.textPrimary.copy(alpha = 0.7f)),
-                )
-            }
-            Text(
-                text = part,
-                style = MaterialTheme.typography.labelLarge,
-                color = tokens.colors.textPrimary.copy(alpha = 0.9f),
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-/**
- * Dots that stretch 8dp -> 32dp for the active page, the active one filling as its
- * dwell time elapses.
- *
- * The fill doubles as a countdown: it shows both which slide is showing and how long
- * is left on it, so an auto-advance is never a surprise.
- *
- * [progress] is read as a lambda so the fill animates without recomposing this
- * function 60 times a second - only the draw phase re-runs.
+ * Soft-rounded segmented progress bars that stretch 10dp -> 34dp for the active slide
+ * and fill with the theme accent as the dwell time elapses.
  */
 @Composable
 private fun HeroPageIndicators(
@@ -592,11 +552,12 @@ private fun HeroPageIndicators(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
-    val fillColor = tokens.colors.textPrimary
+    val fillColor = tokens.colors.accent
+    val barShape = RoundedCornerShape(3.dp)
 
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(count) { index ->
@@ -604,37 +565,22 @@ private fun HeroPageIndicators(
                 pagerState.currentPageOffsetFraction).absoluteValue)
                 .coerceIn(0f, 1f)
             val width by animateFloatAsState(
-                targetValue = 8f + 24f * active,
+                targetValue = 10f + 24f * active,
                 animationSpec = tween(220),
                 label = "dotWidth",
             )
-
-            // The track's alpha interpolates on `active` instead of switching at a
-            // threshold, so the pill dims smoothly as it grows rather than changing
-            // appearance partway through the transition.
             val trackAlpha = lerp(INACTIVE_DOT_ALPHA, SELECTED_TRACK_ALPHA, active)
-
-            // Whether to draw the countdown, kept separate from the track's
-            // appearance. It requires the pager to be at rest: mid-scroll the dwell
-            // has not restarted, so the fill would show the outgoing slide's
-            // remaining time on the incoming pill.
-            //
-            // Tying the fill and the track to one flag is what produced the reported
-            // flash - the track brightened at the same moment the fill vanished, so
-            // the pill flared white before dropping back to grey.
             val showsFill = active > 0.5f && !pagerState.isScrollInProgress
 
             Box(
                 modifier = Modifier
-                    .height(8.dp)
+                    .height(5.dp)
                     .width(width.dp)
-                    .clip(CircleShape)
+                    .clip(barShape)
                     .background(tokens.colors.textPrimary.copy(alpha = trackAlpha))
                     .drawWithContent {
                         drawContent()
                         if (!showsFill) return@drawWithContent
-                        // Clipped to the pill by the parent's `clip`, so the fill
-                        // keeps the rounded ends without a second shape.
                         drawRect(
                             color = fillColor,
                             size = size.copy(
@@ -649,40 +595,59 @@ private fun HeroPageIndicators(
 
 /** Hero-shaped shimmer used while the feed loads. */
 @Composable
-fun HomeHeroSkeleton(modifier: Modifier = Modifier) {
+fun HomeHeroSkeleton(
+    modifier: Modifier = Modifier,
+    viewportHeight: Dp = Dp.Unspecified,
+) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val layout = rememberHeroLayout(maxWidth, maxHeight)
+        val effectiveHeight = if (viewportHeight != Dp.Unspecified) viewportHeight else maxHeight
+        val layout = rememberHeroLayout(maxWidth, effectiveHeight)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(layout.height)
-                .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
-            contentAlignment = Alignment.BottomCenter,
+                .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)),
+            contentAlignment = Alignment.BottomStart,
         ) {
             WbSkeletonBlock(modifier = Modifier.fillMaxSize(), cornerRadius = 0.dp)
             Column(
-                modifier = Modifier.padding(bottom = 48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .then(if (layout.isWide) Modifier.widthIn(max = 500.dp) else Modifier.fillMaxWidth())
+                    .padding(horizontal = layout.horizontalPadding, vertical = 32.dp),
+                horizontalAlignment = Alignment.Start,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 WbSkeletonBlock(
                     modifier = Modifier
-                        .fillMaxWidth(layout.logoWidthFraction)
-                        .aspectRatio(2.6f),
-                    cornerRadius = 12.dp,
+                        .fillMaxWidth(if (layout.isWide) 0.72f else layout.logoWidthFraction)
+                        .height(56.dp),
+                    cornerRadius = 10.dp,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(52.dp, 72.dp, 40.dp).forEach {
+                    listOf(58.dp, 68.dp, 64.dp).forEach {
                         WbSkeletonBlock(
-                            modifier = Modifier.width(it).height(14.dp),
-                            cornerRadius = 999.dp,
+                            modifier = Modifier.width(it).height(24.dp),
+                            cornerRadius = 8.dp,
                         )
                     }
                 }
-                WbSkeletonBlock(
-                    modifier = Modifier.width(160.dp).height(48.dp),
-                    cornerRadius = 40.dp,
-                )
+                Row(
+                    modifier = if (layout.isWide) Modifier else Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    WbSkeletonBlock(
+                        modifier = Modifier
+                            .then(if (layout.isWide) Modifier.width(156.dp) else Modifier.weight(1f))
+                            .height(46.dp),
+                        cornerRadius = 12.dp,
+                    )
+                    WbSkeletonBlock(
+                        modifier = Modifier
+                            .then(if (layout.isWide) Modifier.width(142.dp) else Modifier.weight(1f))
+                            .height(46.dp),
+                        cornerRadius = 12.dp,
+                    )
+                }
             }
         }
     }

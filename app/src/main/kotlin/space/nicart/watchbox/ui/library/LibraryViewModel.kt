@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -50,6 +52,38 @@ class LibraryViewModel(
         // first stop after a restart, and without this the registry would be shown
         // unreconciled.
         downloads.start()
+    }
+
+    /** Active Library tab name, retained across navigation to Detail/Player and back. */
+    private val _activeTabName = MutableStateFlow("MY_LIST")
+    val activeTabName: StateFlow<String> = _activeTabName.asStateFlow()
+
+    /** Local filter query applied across the current Library tab. */
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    /** False = most recent first; true = alphabetical A–Z. */
+    private val _sortByTitle = MutableStateFlow(false)
+    val sortByTitle: StateFlow<Boolean> = _sortByTitle.asStateFlow()
+
+    /** Optional source name filter for My List. */
+    private val _sourceFilter = MutableStateFlow<String?>(null)
+    val sourceFilter: StateFlow<String?> = _sourceFilter.asStateFlow()
+
+    fun selectTab(name: String) {
+        _activeTabName.value = name
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun toggleSortOrder() {
+        _sortByTitle.value = !_sortByTitle.value
+    }
+
+    fun selectSourceFilter(sourceName: String?) {
+        _sourceFilter.value = sourceName
     }
 
     val uiState: StateFlow<LibraryUiState> = combine(
@@ -97,6 +131,8 @@ class LibraryViewModel(
     fun resumeDownload(key: String) = downloads.resume(key)
 
     fun deleteDownload(key: String) = downloads.remove(key)
+
+    fun deleteDownloads(keys: Collection<String>) = downloads.removeMany(keys)
 
     companion object {
         fun factory(
