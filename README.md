@@ -1,30 +1,38 @@
-<img src="docs/assets/watchbox-icon.png" alt="WatchBox app icon: brown cardboard box with orange tape, play symbol, and 見箱 stamp" width="96" align="right">
+<div align="center">
+  <img src="docs/assets/watchbox-icon.png" alt="WatchBox app icon: brown cardboard box with orange tape, play symbol, and 見箱 stamp" width="104">
 
-# WatchBox for Android
+  <h1>WatchBox for Android</h1>
 
-### 見箱 — a native anime, movie and series client for Android phones, tablets and TV
+  <p><strong>見箱</strong> — a native anime, movie and series client for Android phones, foldables, tablets and TV</p>
 
-[![Latest Release](https://img.shields.io/github/v/release/Nicartjay/Watchbox-Android?style=for-the-badge&label=Release&color=6C5CE7&logo=github)](https://github.com/Nicartjay/Watchbox-Android/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/Nicartjay/Watchbox-Android/total?style=for-the-badge&color=6C5CE7&logo=android&logoColor=white)](https://github.com/Nicartjay/Watchbox-Android/releases)
-[![Stars](https://img.shields.io/github/stars/Nicartjay/Watchbox-Android?style=for-the-badge&color=6C5CE7&logo=github)](https://github.com/Nicartjay/Watchbox-Android/stargazers)
-[![License](https://img.shields.io/github/license/Nicartjay/Watchbox-Android?style=for-the-badge&color=6C5CE7)](LICENSE)
-[![Issues](https://img.shields.io/github/issues/Nicartjay/Watchbox-Android?style=for-the-badge&color=6C5CE7&logo=github)](https://github.com/Nicartjay/Watchbox-Android/issues)
+  <p>
+    <a href="https://github.com/Nicartjay/Watchbox-Android/releases/latest"><img src="https://img.shields.io/github/v/release/Nicartjay/Watchbox-Android?style=for-the-badge&label=Release&color=FF5A22&logo=github" alt="Latest Release"></a>
+    <a href="https://github.com/Nicartjay/Watchbox-Android/releases"><img src="https://img.shields.io/github/downloads/Nicartjay/Watchbox-Android/total?style=for-the-badge&color=FF5A22&logo=android&logoColor=white" alt="Downloads"></a>
+    <a href="https://github.com/Nicartjay/Watchbox-Android/stargazers"><img src="https://img.shields.io/github/stars/Nicartjay/Watchbox-Android?style=for-the-badge&color=FF5A22&logo=github" alt="Stars"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/Nicartjay/Watchbox-Android?style=for-the-badge&color=FF5A22" alt="License"></a>
+    <a href="https://github.com/Nicartjay/Watchbox-Android/issues"><img src="https://img.shields.io/github/issues/Nicartjay/Watchbox-Android?style=for-the-badge&color=FF5A22&logo=github" alt="Issues"></a>
+  </p>
 
-[![Platform](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#%EF%B8%8F-get-the-app)
-[![Platform](https://img.shields.io/badge/Android_TV-6C5CE7?style=for-the-badge&logo=youtube&logoColor=white)](#%EF%B8%8F-get-the-app)
-[![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](#-tech-stack)
-[![Compose](https://img.shields.io/badge/Jetpack_Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](#-tech-stack)
+  <p>
+    <a href="#%EF%B8%8F-get-the-app"><img src="https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android"></a>
+    <a href="#%EF%B8%8F-get-the-app"><img src="https://img.shields.io/badge/Android_TV-8B5E3C?style=for-the-badge&logo=youtube&logoColor=white" alt="Android TV"></a>
+    <a href="#-tech-stack"><img src="https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin"></a>
+    <a href="#-tech-stack"><img src="https://img.shields.io/badge/Jetpack_Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose"></a>
+  </p>
 
-[**Overview**](#-overview) ·
-[**Get the app**](#%EF%B8%8F-get-the-app) ·
-[**First run**](#-first-run) ·
-[**Features**](#-features) ·
-[**Downloads**](#%EF%B8%8F-downloads) ·
-[**Casting**](#-casting) ·
-[**Build**](#-build) ·
-[**Architecture**](#-architecture) ·
-[**FAQ**](#-faq) ·
-[**License**](#-license)
+  <p>
+    <a href="#-overview"><strong>Overview</strong></a> ·
+    <a href="#%EF%B8%8F-get-the-app"><strong>Get the app</strong></a> ·
+    <a href="#-first-run"><strong>First run</strong></a> ·
+    <a href="#-features"><strong>Features</strong></a> ·
+    <a href="#%EF%B8%8F-downloads"><strong>Downloads</strong></a> ·
+    <a href="#-casting"><strong>Casting</strong></a> ·
+    <a href="#-build"><strong>Build</strong></a> ·
+    <a href="#-architecture"><strong>Architecture</strong></a> ·
+    <a href="#-faq"><strong>FAQ</strong></a> ·
+    <a href="#-license"><strong>License</strong></a>
+  </p>
+</div>
 
 ---
 
