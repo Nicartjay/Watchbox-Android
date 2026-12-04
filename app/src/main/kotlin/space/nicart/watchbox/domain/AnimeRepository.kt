@@ -8,7 +8,9 @@ import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.interceptor.cloudflareRequest
 import okhttp3.Request
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -566,18 +568,29 @@ class AnimeRepository(
         withContext(Dispatchers.IO) {
             val stub = SAnime.create().apply { this.url = url }
 
-            val details = runCatching { source.getAnimeDetails(stub) }.getOrDefault(stub)
-            val ordered = if (source is AnimeHttpSource && details.fetch_type == FetchType.Seasons) {
+            val detailsResult = runCatching { source.getAnimeDetails(stub) }
+            detailsResult.exceptionOrNull()?.let { error ->
+                if (error is CancellationException || error.cloudflareRequest() != null) throw error
+            }
+            val details = detailsResult.getOrDefault(stub)
+
+            val episodesResult = if (source is AnimeHttpSource && details.fetch_type == FetchType.Seasons) {
                 // Details parsed into a fresh object often leave the URL unset, and the
                 // season lookup is keyed on it.
                 if (details.url.isBlank()) details.url = url
-                runCatching { seasonEpisodes(source, details) }.getOrDefault(emptyList())
+                runCatching { seasonEpisodes(source, details) }
             } else {
-                runCatching { source.getEpisodeList(stub) }
-                    .getOrDefault(emptyList())
-                    .map { it.toEntry() }
-                    .sortedEpisodes()
+                runCatching {
+                    source.getEpisodeList(stub)
+                        .map { it.toEntry() }
+                        .sortedEpisodes()
+                }
             }
+            episodesResult.exceptionOrNull()?.let { error ->
+                if (error is CancellationException || error.cloudflareRequest() != null) throw error
+                if (detailsResult.isFailure) throw error
+            }
+            val ordered = episodesResult.getOrDefault(emptyList())
 
             val resolvedTitle = details.title.ifBlank { "Untitled" }
 
