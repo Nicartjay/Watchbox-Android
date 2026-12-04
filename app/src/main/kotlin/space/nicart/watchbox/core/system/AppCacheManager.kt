@@ -3,6 +3,7 @@ package space.nicart.watchbox.core.system
 import android.content.Context
 import android.webkit.WebStorage
 import android.webkit.WebView
+import androidx.media3.common.util.UnstableApi
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -40,6 +41,7 @@ class AppCacheManager(
     private val chromiumWebViewCacheDir: File get() = cacheDir.resolve(CHROMIUM_WEBVIEW_CACHE_DIR)
     private val appWebViewDir: File get() = File(context.applicationInfo.dataDir, APP_WEBVIEW_DIR)
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun measure(): CacheBreakdown = withContext(Dispatchers.IO) {
         CacheBreakdown(
             imageBytes = dirSize(imageCacheDir) +
@@ -94,6 +96,7 @@ class AppCacheManager(
         }
     }
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun clearVideoCache() {
         withContext(Dispatchers.IO) {
             ProgressiveTempFile.clearStale(cacheDir)
