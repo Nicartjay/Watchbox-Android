@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -113,19 +114,55 @@ private fun Modifier.focusOutlineOnTop(
 
     if (!visible) return@drawWithContent
 
-    val stroke = borderWidth.toPx()
-    val inset = stroke / 2f
-    val outline = shape.createOutline(
-        size = Size(size.width - stroke, size.height - stroke),
+    val outerStroke = borderWidth.toPx()
+    val outerInset = outerStroke / 2f
+    val outerWidth = (size.width - outerStroke).coerceAtLeast(0f)
+    val outerHeight = (size.height - outerStroke).coerceAtLeast(0f)
+    val outerOutline = shape.createOutline(
+        size = Size(outerWidth, outerHeight),
         layoutDirection = layoutDirection,
         density = this,
     )
 
-    translate(left = inset, top = inset) {
+    // Draw a concentric inner contrast ring right inside the outer stroke so focus remains
+    // clearly legible on bright/white buttons (where a white-only outline disappears) as well
+    // as over bright regions of poster artwork.
+    val innerStroke = 2.dp.toPx()
+    val innerWidth = size.width - outerStroke * 2f - innerStroke
+    val innerHeight = size.height - outerStroke * 2f - innerStroke
+    if (innerWidth > 2f && innerHeight > 2f) {
+        val innerInset = outerStroke + innerStroke / 2f
+        val radiusReduction = outerStroke + innerStroke / 2f
+        val innerShape = RoundedCornerShape(
+            topStart = (shape.topStart.toPx(size, this) - radiusReduction).coerceAtLeast(0f),
+            topEnd = (shape.topEnd.toPx(size, this) - radiusReduction).coerceAtLeast(0f),
+            bottomEnd = (shape.bottomEnd.toPx(size, this) - radiusReduction).coerceAtLeast(0f),
+            bottomStart = (shape.bottomStart.toPx(size, this) - radiusReduction).coerceAtLeast(0f),
+        )
+        val innerOutline = innerShape.createOutline(
+            size = Size(innerWidth, innerHeight),
+            layoutDirection = layoutDirection,
+            density = this,
+        )
+        val contrastColor = if (borderColor.luminance() > 0.5f) {
+            Color.Black.copy(alpha = 0.88f)
+        } else {
+            Color.White.copy(alpha = 0.88f)
+        }
+        translate(left = innerInset, top = innerInset) {
+            drawOutline(
+                outline = innerOutline,
+                color = contrastColor,
+                style = Stroke(width = innerStroke),
+            )
+        }
+    }
+
+    translate(left = outerInset, top = outerInset) {
         drawOutline(
-            outline = outline,
+            outline = outerOutline,
             color = borderColor,
-            style = Stroke(width = stroke),
+            style = Stroke(width = outerStroke),
         )
     }
 }

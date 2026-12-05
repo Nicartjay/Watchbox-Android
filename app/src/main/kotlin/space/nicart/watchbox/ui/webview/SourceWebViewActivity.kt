@@ -7,6 +7,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -18,6 +21,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,13 +55,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +87,7 @@ import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
+import space.nicart.watchbox.BuildConfig
 import space.nicart.watchbox.R
 import space.nicart.watchbox.WatchBoxApplication
 import space.nicart.watchbox.core.ui.WatchBoxTheme
@@ -104,6 +119,16 @@ class SourceWebViewActivity : ComponentActivity() {
     private var currentUrl by mutableStateOf("")
     private var loading by mutableStateOf(true)
     private var error by mutableStateOf<String?>(null)
+
+    private val isTvFormFactor = BuildConfig.FORM_FACTOR == "tv"
+    private var cursorMode by mutableStateOf(BuildConfig.FORM_FACTOR == "tv")
+    private var cursorX by mutableFloatStateOf(-1f)
+    private var cursorY by mutableFloatStateOf(-1f)
+    private var cursorPressed by mutableStateOf(false)
+    private var webViewWidthPx = 0
+    private var webViewHeightPx = 0
+    private var touchDownTimeMs = 0L
+    private var toolbarFocusRequester: FocusRequester? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -187,6 +212,8 @@ class SourceWebViewActivity : ComponentActivity() {
                 posterScale = settings.posterScale,
             ) {
                 val tokens = MaterialTheme.wb
+                val doneFocusRequester = remember { FocusRequester() }
+                toolbarFocusRequester = doneFocusRequester
                 BackHandler {
                     if (webView?.canGoBack() == true) webView?.goBack() else finishCancelled()
                 }
@@ -252,6 +279,7 @@ class SourceWebViewActivity : ComponentActivity() {
                                         icon = Icons.Rounded.Check,
                                         primary = true,
                                         onClick = ::finishForRetry,
+                                        modifier = Modifier.focusRequester(doneFocusRequester),
                                     )
                                 }
                             } else {
@@ -321,7 +349,9 @@ class SourceWebViewActivity : ComponentActivity() {
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = error ?: stringResource(R.string.source_webview_hint),
+                                text = error ?: stringResource(
+                                    if (isTvFormFactor) R.string.source_webview_tv_hint else R.string.source_webview_hint,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (isError) tokens.colors.danger else tokens.colors.textMuted,
                                 maxLines = 2,
@@ -351,15 +381,135 @@ class SourceWebViewActivity : ComponentActivity() {
 
                     val view = webView
                     if (view != null) {
-                        AndroidView(
-                            factory = { view },
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f),
-                        )
+                                .weight(1f)
+                                .onSizeChanged { size ->
+                                    webViewWidthPx = size.width
+                                    webViewHeightPx = size.height
+                                    if (size.width > 0 && size.height > 0) {
+                                        if (cursorX < 0f || cursorY < 0f) {
+                                            cursorX = size.width * 0.5f
+                                            cursorY = size.height * 0.42f
+                                        } else {
+                                            cursorX = cursorX.coerceIn(0f, (size.width - 1).toFloat())
+                                            cursorY = cursorY.coerceIn(0f, (size.height - 1).toFloat())
+                                        }
+                                    }
+                                },
+                        ) {
+                            AndroidView(
+                                factory = { view },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            if (isTvFormFactor && cursorMode && cursorX >= 0f && cursorY >= 0f) {
+                                WebViewCursorOverlay(
+                                    x = cursorX,
+                                    y = cursorY,
+                                    pressed = cursorPressed,
+                                    accent = tokens.colors.accent,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val view = webView
+        if (!isTvFormFactor || view == null || webViewWidthPx <= 0 || webViewHeightPx <= 0) {
+            return super.dispatchKeyEvent(event)
+        }
+
+        val keyCode = event.keyCode
+        val action = event.action
+
+        if (!cursorMode) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && action == KeyEvent.ACTION_DOWN) {
+                cursorMode = true
+                currentFocus?.clearFocus()
+                cursorY = cursorY.coerceAtLeast(24f * resources.displayMetrics.density)
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        val density = resources.displayMetrics.density
+        val maxX = (webViewWidthPx - 1).coerceAtLeast(0).toFloat()
+        val maxY = (webViewHeightPx - 1).coerceAtLeast(0).toFloat()
+        val step = (14f + event.repeatCount.coerceAtMost(12) * 3.5f) * density
+
+        return when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (cursorY <= 1f) {
+                        if (view.canScrollVertically(-1)) {
+                            view.scrollBy(0, -step.toInt().coerceAtLeast(1))
+                        } else if (event.repeatCount == 0) {
+                            cursorMode = false
+                            cursorPressed = false
+                            toolbarFocusRequester?.requestFocus()
+                        }
+                    } else {
+                        cursorY = (cursorY - step).coerceAtLeast(0f)
+                    }
+                }
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (cursorY >= maxY - 1f && view.canScrollVertically(1)) {
+                        view.scrollBy(0, step.toInt().coerceAtLeast(1))
+                    } else {
+                        cursorY = (cursorY + step).coerceAtMost(maxY)
+                    }
+                }
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    cursorX = (cursorX - step).coerceAtLeast(0f)
+                }
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    cursorX = (cursorX + step).coerceAtMost(maxX)
+                }
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            -> {
+                if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    cursorPressed = true
+                    touchDownTimeMs = SystemClock.uptimeMillis()
+                    dispatchWebViewTouch(view, MotionEvent.ACTION_DOWN, touchDownTimeMs, touchDownTimeMs)
+                } else if (action == KeyEvent.ACTION_UP) {
+                    cursorPressed = false
+                    val upTime = SystemClock.uptimeMillis()
+                    val downTime = if (touchDownTimeMs > 0L) touchDownTimeMs else upTime
+                    dispatchWebViewTouch(view, MotionEvent.ACTION_UP, downTime, upTime)
+                    touchDownTimeMs = 0L
+                }
+                true
+            }
+            else -> super.dispatchKeyEvent(event)
+        }
+    }
+
+    private fun dispatchWebViewTouch(view: WebView, action: Int, downTime: Long, eventTime: Long) {
+        val motion = MotionEvent.obtain(downTime, eventTime, action, cursorX, cursorY, 0)
+        motion.source = InputDevice.SOURCE_TOUCHSCREEN
+        try {
+            view.dispatchTouchEvent(motion)
+        } finally {
+            motion.recycle()
         }
     }
 
@@ -537,5 +687,65 @@ private fun WebViewActionButton(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun WebViewCursorOverlay(
+    x: Float,
+    y: Float,
+    pressed: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val s = 1.dp.toPx()
+        if (pressed) {
+            drawCircle(
+                color = accent.copy(alpha = 0.32f),
+                radius = 16f * s,
+                center = Offset(x, y),
+            )
+            drawCircle(
+                color = accent,
+                radius = 16f * s,
+                center = Offset(x, y),
+                style = Stroke(width = 2f * s),
+            )
+        }
+
+        val pointer = Path().apply {
+            moveTo(x, y)
+            lineTo(x, y + 22f * s)
+            lineTo(x + 5.5f * s, y + 17f * s)
+            lineTo(x + 10f * s, y + 25f * s)
+            lineTo(x + 13.5f * s, y + 23.2f * s)
+            lineTo(x + 9f * s, y + 15.2f * s)
+            lineTo(x + 15.5f * s, y + 15.2f * s)
+            close()
+        }
+
+        val shadow = Path().apply {
+            moveTo(x + 1.5f * s, y + 2f * s)
+            lineTo(x + 1.5f * s, y + 24f * s)
+            lineTo(x + 7f * s, y + 19f * s)
+            lineTo(x + 11.5f * s, y + 27f * s)
+            lineTo(x + 15f * s, y + 25.2f * s)
+            lineTo(x + 10.5f * s, y + 17.2f * s)
+            lineTo(x + 17f * s, y + 17.2f * s)
+            close()
+        }
+
+        drawPath(shadow, color = Color.Black.copy(alpha = 0.35f))
+        drawPath(
+            pointer,
+            color = Color.Black,
+            style = Stroke(
+                width = 3.2f * s,
+                join = StrokeJoin.Round,
+                cap = StrokeCap.Round,
+            ),
+        )
+        drawPath(pointer, color = if (pressed) accent else Color.White)
     }
 }

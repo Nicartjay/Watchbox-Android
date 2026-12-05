@@ -129,6 +129,7 @@
     <string name="source_webview_clear_cookies">Clear cookies</string>
     <string name="source_webview_done">Done / Retry</string>
     <string name="source_webview_hint">Complete any site verification, then choose Done / Retry to return to WatchBox. Cookies are shared with your extensions.</string>
+    <string name="source_webview_tv_hint">Use D-pad to move the pointer, OK to click, and Up at the top edge for the toolbar. Cookies are shared with your extensions.</string>
     <string name="source_webview_unavailable">Install or update Android System WebView (or Chrome) to verify this source.</string>
     <string name="source_webview_renderer_error">The browser stopped. Return to WatchBox and open WebView again. If this repeats, update Android System WebView.</string>
     <string name="source_open_site_failed">No app available to open this link.</string>
