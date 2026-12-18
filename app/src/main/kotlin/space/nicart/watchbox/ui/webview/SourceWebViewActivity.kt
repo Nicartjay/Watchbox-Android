@@ -1,5 +1,6 @@
 package space.nicart.watchbox.ui.webview
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -419,6 +420,9 @@ class SourceWebViewActivity : ComponentActivity() {
         }
     }
 
+    // Overriding ComponentActivity's restricted dispatchKeyEvent is the supported way to
+    // intercept TV remote keys before the Compose content sees them.
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val view = webView
         if (!isTvFormFactor || view == null || webViewWidthPx <= 0 || webViewHeightPx <= 0) {
