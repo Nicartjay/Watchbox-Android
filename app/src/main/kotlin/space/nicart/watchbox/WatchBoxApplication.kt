@@ -31,8 +31,9 @@ import space.nicart.watchbox.data.remote.SubtitleApi
 import space.nicart.watchbox.data.remote.ChainedRatingApi
 import space.nicart.watchbox.data.remote.SheguRatingApi
 import space.nicart.watchbox.data.remote.FallbackTrailers
-import space.nicart.watchbox.data.remote.SheguTrailerApi
+import space.nicart.watchbox.data.remote.TmdbType
 import space.nicart.watchbox.data.remote.WeCollegeTrailerApi
+import space.nicart.watchbox.data.remote.YouTubeTrailerApi
 import space.nicart.watchbox.data.remote.WikidataRatingApi
 import space.nicart.watchbox.domain.AnimeRepository
 import space.nicart.watchbox.domain.SkipRepository
@@ -221,9 +222,18 @@ class AppContainer(
         ),
         // Also on the plain client, and for the same reason: a trailer host is not a
         // content source and wants none of the extensions' cookies or Referer.
-        // wecollege first: shegu has been answering 502 everywhere, and keeping it second
-        // lets it take over again if wecollege goes the same way.
-        trailerProvider = FallbackTrailers(WeCollegeTrailerApi(plainClient), SheguTrailerApi(plainClient)),
+        // WeCollege first: it answers every title tried and serves a direct MP4. YouTube
+        // behind it retires shegu, which stopped answering (Cloudflare 1033); it resolves
+        // TMDB's own video keys to a playable HLS manifest.
+        trailerProvider = FallbackTrailers(
+            WeCollegeTrailerApi(plainClient),
+            YouTubeTrailerApi(
+                client = plainClient,
+                videos = { tmdbId, isMovie ->
+                    tmdbApi.videos(tmdbId, if (isMovie) TmdbType.MOVIE else TmdbType.TV)
+                },
+            ),
+        ),
     )
 
     /**

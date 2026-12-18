@@ -412,6 +412,49 @@ class TmdbApi(
     }
 
     /**
+     * A title's YouTube video keys - trailers, teasers and featurettes.
+     *
+     * Its own endpoint rather than reading the videos already carried by [extras],
+     * because the trailer fallback can run before the detail page's extras request
+     * arrives, or when it failed. Ordered the same way as the videos rail in [extras].
+     */
+    suspend fun videos(id: Int, type: TmdbType): List<TmdbVideo> {
+        if (id <= 0) return emptyList()
+        val key = "videos:${type.path}:$id"
+        getFreshMemory(key)?.let { cached ->
+            return (cached as? List<*>)?.filterIsInstance<TmdbVideo>() ?: emptyList()
+        }
+
+        val body = request(path = "${type.path}/$id/videos", params = emptyMap())
+        val parsed = body
+            ?.let { runCatching { json.decodeFromString<VideoList>(it) }.getOrNull() }
+            ?: return emptyList()
+        val found = parseVideos(parsed.results)
+        putMemory(key, found)
+        return found
+    }
+
+    private fun parseVideos(results: List<VideoEntry>?): List<TmdbVideo> =
+        results.orEmpty()
+            .filter { it.site.equals("YouTube", ignoreCase = true) && it.key.isNotBlank() }
+            // Official first, then trailers before teasers, then newest. A fan re-upload
+            // at the top of the list looks like the app picked badly.
+            .sortedWith(
+                compareByDescending<VideoEntry> { it.official }
+                    .thenByDescending { it.type.equals("Trailer", ignoreCase = true) }
+                    .thenByDescending { it.publishedAt },
+            )
+            .map {
+                TmdbVideo(
+                    key = it.key,
+                    name = it.name.ifBlank { it.type },
+                    type = it.type,
+                    official = it.official,
+                    publishedAt = it.publishedAt,
+                )
+            }
+
+    /**
      * Videos, availability, reviews, ratings and ids for one title.
      *
      * One request, not six: `append_to_response` folds every sub-endpoint into the same
@@ -463,24 +506,7 @@ class TmdbApi(
             .distinctBy { it.name }
 
         return TmdbExtras(
-            videos = videos?.results.orEmpty()
-                .filter { it.site.equals("YouTube", ignoreCase = true) && it.key.isNotBlank() }
-                // Official first, then trailers before teasers, then newest. A fan re-upload
-                // at the top of the list looks like the app picked badly.
-                .sortedWith(
-                    compareByDescending<VideoEntry> { it.official }
-                        .thenByDescending { it.type.equals("Trailer", ignoreCase = true) }
-                        .thenByDescending { it.publishedAt },
-                )
-                .map {
-                    TmdbVideo(
-                        key = it.key,
-                        name = it.name.ifBlank { it.type },
-                        type = it.type,
-                        official = it.official,
-                        publishedAt = it.publishedAt,
-                    )
-                },
+            videos = parseVideos(videos?.results),
             providers = providers,
             providerCountry = country,
             providerLink = entry?.link,
