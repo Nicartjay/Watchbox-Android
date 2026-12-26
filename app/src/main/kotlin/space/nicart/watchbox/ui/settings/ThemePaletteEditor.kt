@@ -1,5 +1,9 @@
 package space.nicart.watchbox.ui.settings
 
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -113,7 +117,7 @@ internal fun PaletteGallerySection(
             onCreateCustom = onCreateCustom,
         )
 
-        // Curated popular palettes from Color Hunt.
+        // Curated Editorial Cinema themes (led by Cinevia).
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -121,15 +125,15 @@ internal fun PaletteGallerySection(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "POPULAR PALETTES",
+                    text = "CURATED THEMES",
                     style = MaterialTheme.typography.labelSmall.copy(
                         letterSpacing = 0.9.sp,
                         fontWeight = FontWeight.Bold,
                     ),
-                    color = tokens.colors.textMuted,
+                    color = tokens.colors.accent,
                 )
                 Text(
-                    text = "Color Hunt",
+                    text = "Editorial",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.colors.textMuted,
                 )
@@ -198,15 +202,14 @@ private fun ActivePaletteBanner(
 ) {
     val tokens = MaterialTheme.wb
     val btnInteraction = rememberFocusInteraction()
-    val bannerShape = RoundedCornerShape(14.dp)
+    val bannerShape = RoundedCornerShape(WbTokens.Radius.sheet)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(bannerShape)
-            .background(tokens.colors.surface)
-            .border(1.dp, tokens.colors.borderSubtle, bannerShape)
-            .padding(12.dp),
+            .background(tokens.colors.surfaceContainerHigh)
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
@@ -233,19 +236,19 @@ private fun ActivePaletteBanner(
                 )
             }
 
-            val btnShape = RoundedCornerShape(10.dp)
+            val btnShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
             Row(
                 modifier = Modifier
                     .adaptiveFocus(btnInteraction, btnShape, scale = false)
+                    .cinemaPressScale(btnInteraction)
                     .clip(btnShape)
-                    .background(tokens.colors.accent.copy(alpha = 0.16f))
-                    .border(1.dp, tokens.colors.accent.copy(alpha = 0.36f), btnShape)
+                    .background(tokens.colors.accent.copy(alpha = 0.18f))
                     .clickable(
                         interactionSource = btnInteraction,
                         indication = LocalIndication.current,
                         onClick = onCreateCustom,
                     )
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                    .padding(horizontal = 13.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -278,7 +281,7 @@ private fun ActivePaletteBanner(
                         .height(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(color)
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp)),
+                        .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(8.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -314,14 +317,13 @@ private fun PaletteCard(
 
     Column(
         modifier = Modifier
-            .width(118.dp)
+            .width(120.dp)
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(tokens.colors.surface)
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) accent else tokens.colors.borderSubtle,
-                shape = shape,
+            .background(tokens.colors.surfaceContainerHigh)
+            .then(
+                if (selected) Modifier.border(2.dp, accent, shape) else Modifier,
             )
             .clickable(
                 interactionSource = interaction,
@@ -336,8 +338,7 @@ private fun PaletteCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(9.dp)),
+                .clip(RoundedCornerShape(9.dp)),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 val weights = listOf(1.35f, 1.05f, 1.0f, 0.72f)
@@ -357,7 +358,7 @@ private fun PaletteCard(
                         .align(Alignment.TopEnd)
                         .padding(5.dp)
                         .size(20.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
                         .background(accent),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -850,7 +851,7 @@ internal fun CustomPaletteEditorDialog(
                                     .height(26.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(Color(slotColors[idx]))
-                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp)),
+                                    .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(6.dp)),
                             )
                             Text(
                                 text = label,
@@ -883,7 +884,7 @@ internal fun CustomPaletteEditorDialog(
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(Color(currentSlotColor()))
-                                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(9.dp)),
+                                .border(1.dp, tokens.colors.borderDefault, RoundedCornerShape(9.dp)),
                         )
                         OutlinedTextField(
                             value = hexDraft,
@@ -973,7 +974,7 @@ internal fun CustomPaletteEditorDialog(
                                     .background(Color(argb))
                                     .border(
                                         width = if (isMatch) 2.dp else 1.dp,
-                                        color = if (isMatch) Color.White else Color.White.copy(alpha = 0.16f),
+                                        color = if (isMatch) tokens.colors.textPrimary else tokens.colors.borderDefault,
                                         shape = swatchShape,
                                     )
                                     .clickable { applyExternalSlotColor(argb) },
@@ -989,15 +990,15 @@ internal fun CustomPaletteEditorDialog(
                 ) {
                     val cancelInteraction = rememberFocusInteraction()
                     val saveInteraction = rememberFocusInteraction()
-                    val btnShape = RoundedCornerShape(12.dp)
+                    val btnShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .adaptiveFocus(cancelInteraction, btnShape, scale = false)
+                            .cinemaPressScale(cancelInteraction)
                             .clip(btnShape)
-                            .background(tokens.colors.surfaceCard)
-                            .border(1.dp, tokens.colors.borderSubtle, btnShape)
+                            .background(tokens.colors.surfaceContainerHigh)
                             .clickable(
                                 interactionSource = cancelInteraction,
                                 indication = LocalIndication.current,

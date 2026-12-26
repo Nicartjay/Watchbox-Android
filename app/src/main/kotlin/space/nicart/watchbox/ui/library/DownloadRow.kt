@@ -1,5 +1,8 @@
 package space.nicart.watchbox.ui.library
 
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -53,6 +56,7 @@ import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.data.local.DownloadEntry
 import space.nicart.watchbox.data.local.DownloadState
 import space.nicart.watchbox.domain.AnimeCard
+import space.nicart.watchbox.download.DownloadProgress
 import space.nicart.watchbox.ui.components.WbAsyncImage
 import space.nicart.watchbox.ui.download.EpisodeDownloadButton
 import space.nicart.watchbox.ui.download.EpisodeDownloadStatus
@@ -67,6 +71,59 @@ internal data class DownloadGroup(
     val activeCount: Int,
     val aggregateFraction: Float,
 )
+
+/**
+ * Groups downloaded/downloading episodes by show ([DownloadEntry.titleKey]).
+ *
+ * Episodes within a show are sorted by episode number (unnumbered last) then creation time.
+ * Groups with active downloads sort first, followed by the most recently added show.
+ */
+internal fun buildDownloadGroups(
+    downloads: List<DownloadEntry>,
+    progress: Map<String, DownloadProgress> = emptyMap(),
+): List<DownloadGroup> = downloads
+    .groupBy { it.titleKey }
+    .map { (titleKey, rawEntries) ->
+        val sortedEpisodes = rawEntries.sortedWith(
+            compareBy<DownloadEntry> { it.episodeNumber < 0f }
+                .thenBy { it.episodeNumber }
+                .thenBy { it.createdAt },
+        )
+        val representative = sortedEpisodes.first()
+        val posterUrl = rawEntries.firstOrNull { !it.posterUrl.isNullOrBlank() }?.posterUrl
+            ?: representative.posterUrl
+        val activeCount = rawEntries.count { !it.isComplete }
+        val totalSizeBytes = rawEntries.sumOf { entry ->
+            progress[entry.key]?.bytesDownloaded?.takeIf { it > 0L } ?: entry.sizeBytes
+        }
+        // Count completed episodes as 1.0 alongside active episodes so finishing
+        // one episode advances overall progress instead of resetting the bar to 0%.
+        val overallFraction = rawEntries.map { entry ->
+            if (entry.isComplete) {
+                1f
+            } else {
+                ((progress[entry.key]?.percent ?: 0f) / 100f).coerceIn(0f, 1f)
+            }
+        }.average().toFloat().coerceIn(0f, 1f)
+        DownloadGroup(
+            titleKey = titleKey,
+            card = AnimeCard(
+                sourceId = representative.sourceId,
+                url = representative.animeUrl,
+                title = representative.title,
+                posterUrl = posterUrl,
+                sourceName = representative.sourceName,
+            ),
+            entries = sortedEpisodes,
+            totalSizeBytes = totalSizeBytes,
+            activeCount = activeCount,
+            aggregateFraction = overallFraction,
+        )
+    }
+    .sortedWith(
+        compareByDescending<DownloadGroup> { it.activeCount > 0 }
+            .thenByDescending { group -> group.entries.maxOf { it.createdAt } },
+    )
 
 /**
  * Grouped show card for the Library Downloads tab.
@@ -438,19 +495,19 @@ private fun GroupActionPill(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
     Row(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(tokens.colors.surfaceElevated)
-            .border(1.dp, tokens.colors.borderDefault, shape)
+            .background(tokens.colors.surfaceContainerHigh)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -479,19 +536,19 @@ private fun GroupIconPill(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
     Box(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(tokens.colors.surfaceElevated)
-            .border(1.dp, tokens.colors.borderDefault, shape)
+            .background(tokens.colors.surfaceContainerHigh)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 9.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

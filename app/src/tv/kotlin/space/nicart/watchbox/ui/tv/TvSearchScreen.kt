@@ -57,13 +57,18 @@ import space.nicart.watchbox.domain.AnimeCard
 import space.nicart.watchbox.ui.components.WbSearchField
 import space.nicart.watchbox.ui.components.rememberShimmerBrush
 import space.nicart.watchbox.ui.search.RecentSearchesCard
+import space.nicart.watchbox.data.remote.TmdbPerson
 import space.nicart.watchbox.ui.search.SearchActionButton
 import space.nicart.watchbox.ui.search.SearchIdleBannerCard
+import space.nicart.watchbox.ui.search.SearchPersonPillCard
+import space.nicart.watchbox.ui.search.SearchPersonRow
 import space.nicart.watchbox.ui.search.SearchResultSummaryBar
 import space.nicart.watchbox.ui.search.SearchScopeChip
 import space.nicart.watchbox.ui.search.SearchSourceResultHeader
 import space.nicart.watchbox.ui.search.SearchStatusCard
 import space.nicart.watchbox.ui.search.SearchViewModel
+import space.nicart.watchbox.ui.search.TmdbSearchFilter
+import space.nicart.watchbox.ui.search.TmdbSearchFilterRow
 
 /**
  * TV / tablet search: elevated header, source scope switcher, recent search chips,
@@ -73,6 +78,7 @@ import space.nicart.watchbox.ui.search.SearchViewModel
 fun TvSearchScreen(
     viewModel: SearchViewModel,
     onOpenAnime: (AnimeCard) -> Unit,
+    onOpenPerson: ((TmdbPerson, Long) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -115,7 +121,7 @@ fun TvSearchScreen(
                         modifier = Modifier.weight(1f),
                     )
 
-                    if (state.sources.isNotEmpty()) {
+                    if (!state.tmdbExclusiveMode && state.sources.isNotEmpty()) {
                         val scopeBadge = selectedSource?.name ?: if (state.sources.size == 1) {
                             state.sources.first().name
                         } else {
@@ -150,7 +156,13 @@ fun TvSearchScreen(
                     WbSearchField(
                         value = state.query,
                         onValueChange = viewModel::onQueryChange,
-                        placeholder = stringResource(R.string.empty_search_hint),
+                        placeholder = stringResource(
+                            if (state.tmdbExclusiveMode) {
+                                R.string.search_tmdb_hint
+                            } else {
+                                R.string.empty_search_hint
+                            },
+                        ),
                         onSubmit = {
                             viewModel.submit()
                             focusManager.clearFocus()
@@ -193,7 +205,16 @@ fun TvSearchScreen(
                     }
                 }
 
-                if (state.sources.size > 1) {
+                if (state.tmdbExclusiveMode) {
+                    if (state.hasSearched && !state.tmdbResults.isEmpty) {
+                        Spacer(Modifier.height(12.dp))
+                        TmdbSearchFilterRow(
+                            bundle = state.tmdbResults,
+                            selected = state.tmdbFilter,
+                            onSelect = viewModel::onSelectTmdbFilter,
+                        )
+                    }
+                } else if (state.sources.size > 1) {
                     Spacer(Modifier.height(12.dp))
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -223,12 +244,16 @@ fun TvSearchScreen(
         when {
             state.isLoading -> {
                 item(key = "loading-status", span = { GridItemSpan(maxLineSpan) }) {
-                    val statusText = selectedSource?.let {
-                        stringResource(R.string.search_loading_source, it.name)
-                    } ?: if (state.sources.size == 1) {
-                        stringResource(R.string.search_loading_source, state.sources.first().name)
+                    val statusText = if (state.tmdbExclusiveMode) {
+                        stringResource(R.string.search_tmdb_loading)
                     } else {
-                        stringResource(R.string.search_loading_all, state.sources.size)
+                        selectedSource?.let {
+                            stringResource(R.string.search_loading_source, it.name)
+                        } ?: if (state.sources.size == 1) {
+                            stringResource(R.string.search_loading_source, state.sources.first().name)
+                        } else {
+                            stringResource(R.string.search_loading_all, state.sources.size)
+                        }
                     }
                     Row(
                         modifier = Modifier
@@ -299,12 +324,16 @@ fun TvSearchScreen(
                 }
 
                 item(key = "idle-guide", span = { GridItemSpan(maxLineSpan) }) {
-                    val idleBody = selectedSource?.let {
-                        stringResource(R.string.search_idle_body_single, it.name)
-                    } ?: if (state.sources.size == 1) {
-                        stringResource(R.string.search_idle_body_single, state.sources.first().name)
+                    val idleBody = if (state.tmdbExclusiveMode) {
+                        stringResource(R.string.search_tmdb_idle_body)
                     } else {
-                        stringResource(R.string.search_idle_body_all, state.sources.size)
+                        selectedSource?.let {
+                            stringResource(R.string.search_idle_body_single, it.name)
+                        } ?: if (state.sources.size == 1) {
+                            stringResource(R.string.search_idle_body_single, state.sources.first().name)
+                        } else {
+                            stringResource(R.string.search_idle_body_all, state.sources.size)
+                        }
                     }
                     SearchIdleBannerCard(
                         title = stringResource(R.string.search_idle_title),
@@ -313,7 +342,7 @@ fun TvSearchScreen(
                 }
             }
 
-            state.hasSearched && state.results.isEmpty() && state.errorMessage != null -> {
+            state.hasSearched && !state.hasAnyResults && state.errorMessage != null -> {
                 item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
                     SearchStatusCard(
                         icon = Icons.Rounded.SearchOff,
@@ -326,9 +355,11 @@ fun TvSearchScreen(
                 }
             }
 
-            state.hasSearched && state.results.isEmpty() -> {
+            state.hasSearched && !state.hasAnyResults -> {
                 item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                    val canWiden = state.selectedSourceId != null && state.sources.size > 1
+                    val canWiden = !state.tmdbExclusiveMode &&
+                        state.selectedSourceId != null &&
+                        state.sources.size > 1
                     SearchStatusCard(
                         icon = Icons.Rounded.SearchOff,
                         title = stringResource(R.string.empty_search_title),
@@ -345,6 +376,94 @@ fun TvSearchScreen(
                             null
                         },
                     )
+                }
+            }
+
+            state.tmdbExclusiveMode -> {
+                val bundle = state.tmdbResults
+                if (state.tmdbFilter == TmdbSearchFilter.PEOPLE) {
+                    item(key = "tv-tmdb-people-header", span = { GridItemSpan(maxLineSpan) }) {
+                        SearchSourceResultHeader(
+                            title = stringResource(R.string.search_tmdb_people_heading),
+                            count = bundle.people.size,
+                            icon = null,
+                        )
+                    }
+                    items(
+                        items = bundle.people,
+                        key = { "tv-person-row-${it.id}" },
+                        span = { GridItemSpan(maxLineSpan) },
+                    ) { person ->
+                        SearchPersonRow(
+                            person = person,
+                            onClick = {
+                                onOpenPerson?.invoke(person.toPerson(), state.rentaroSourceId)
+                            },
+                        )
+                    }
+                } else {
+                    if (state.tmdbFilter == TmdbSearchFilter.ALL && bundle.people.isNotEmpty()) {
+                        item(key = "tv-tmdb-people-rail-header", span = { GridItemSpan(maxLineSpan) }) {
+                            SearchSourceResultHeader(
+                                title = stringResource(R.string.search_tmdb_people_heading),
+                                count = bundle.people.size,
+                                icon = null,
+                                actionLabel = if (bundle.people.size > 4) {
+                                    stringResource(R.string.action_view_all)
+                                } else {
+                                    null
+                                },
+                                onAction = if (bundle.people.size > 4) {
+                                    { viewModel.onSelectTmdbFilter(TmdbSearchFilter.PEOPLE) }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        item(key = "tv-tmdb-people-rail", span = { GridItemSpan(maxLineSpan) }) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                items(
+                                    items = bundle.people.take(12),
+                                    key = { "tv-rail-person-${it.id}" },
+                                ) { person ->
+                                    SearchPersonPillCard(
+                                        person = person,
+                                        onClick = {
+                                            onOpenPerson?.invoke(person.toPerson(), state.rentaroSourceId)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val titles = when (state.tmdbFilter) {
+                        TmdbSearchFilter.ALL -> bundle.allTitles
+                        TmdbSearchFilter.MOVIES -> bundle.movies
+                        TmdbSearchFilter.TV -> bundle.tv
+                        TmdbSearchFilter.PEOPLE -> emptyList()
+                    }
+                    val headingRes = when (state.tmdbFilter) {
+                        TmdbSearchFilter.ALL -> R.string.search_tmdb_titles_heading
+                        TmdbSearchFilter.MOVIES -> R.string.search_tmdb_filter_movies
+                        TmdbSearchFilter.TV -> R.string.search_tmdb_filter_tv
+                        TmdbSearchFilter.PEOPLE -> R.string.search_tmdb_people_heading
+                    }
+                    if (titles.isNotEmpty()) {
+                        item(key = "tv-tmdb-titles-header", span = { GridItemSpan(maxLineSpan) }) {
+                            SearchSourceResultHeader(
+                                title = stringResource(headingRes),
+                                count = titles.size,
+                                icon = null,
+                            )
+                        }
+                        items(items = titles, key = { it.key }) { card ->
+                            TvPosterGridCard(card = card, onClick = { onOpenAnime(card) })
+                        }
+                    }
                 }
             }
 

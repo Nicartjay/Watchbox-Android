@@ -22,9 +22,9 @@ fun ShortsReelsBadge(modifier: Modifier = Modifier) {
     val accent = MaterialTheme.wb.colors.accent
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(999.dp))
             .background(accent.copy(alpha = 0.16f))
-            .padding(horizontal = 6.dp, vertical = 3.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = stringResource(R.string.extensions_short_reels),

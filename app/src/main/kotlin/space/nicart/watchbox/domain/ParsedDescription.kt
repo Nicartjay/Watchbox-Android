@@ -67,8 +67,17 @@ private val REDUNDANT_LABELS = setOf("genres", "genre", "status", "episodes", "t
 /** A `**Label:**` or `**Label**` prefix at the start of a line. */
 private val LABEL_PATTERN = Regex("""^\*\*([^*]{1,40}?)\*\*:?\s*""")
 
+/** A markdown image: `![alt](url)`. */
+private val IMAGE_MARKDOWN_PATTERN = Regex("""!\[([^]]*)]\((https?://[^)]*)\)""")
+
 /** A markdown link: `[text](url)`. */
 private val LINK_PATTERN = Regex("""\[([^]]*)]\((https?://[^)]*)\)""")
+
+/** A line containing only a bare artwork marker/label such as `!Backdrop` or `Backdrop`. */
+private val ARTWORK_ONLY_LINE = Regex(
+    """^!?\s*(?:backdrop|banner|poster|cover(?:\s+art)?|thumbnail|fanart|artwork)\s*:?\s*$""",
+    RegexOption.IGNORE_CASE,
+)
 
 /**
  * A star rating on its own line: filled and hollow stars, optionally followed by a number.
@@ -144,7 +153,9 @@ fun parseDescription(raw: String?): ParsedDescription {
 
     val summary = proseLines
         .filterNot { starLine.isNotEmpty() && it.trim() == starLine }
-        .joinToString("\n") { it.cleanInline() }
+        .map { it.cleanInline() }
+        .filterNot { ARTWORK_ONLY_LINE.matches(it) }
+        .joinToString("\n")
         .replace(Regex("""\n{3,}"""), "\n\n")
         .trim()
 
@@ -175,7 +186,12 @@ fun parseDescription(raw: String?): ParsedDescription {
  * in running prose is unreadable and not tappable here anyway.
  */
 private fun String.cleanInline(): String = this
-    .replace(LINK_PATTERN) { it.groupValues[1] }
+    .replace(IMAGE_MARKDOWN_PATTERN, "")
+    .replace(LINK_PATTERN) { match ->
+        val label = match.groupValues[1].trim()
+        val url = match.groupValues[2].trim()
+        if (url.isImageUrl() || label.isArtworkLabel()) "" else match.groupValues[1]
+    }
     .replace(EMPHASIS_PATTERN) { it.groupValues[1] }
     .replace("•", "·")
     .replace(Regex("""[ \t]{2,}"""), " ")
@@ -185,7 +201,7 @@ private fun String.cleanInline(): String = this
  * True when a line opens with a markdown marker rather than prose.
  *
  * `*` covers emphasis-wrapped labels and asterisk bullets, `[` a bare link line (used
- * for trailers), `#` a heading.
+ * for trailers), `![` a markdown image, `#` a heading.
  *
  * `- ` needs the trailing space: a hyphen bullet is metadata, but a horizontal rule
  * (`---`) is a separator, and prose can legitimately open with a dash. Requiring the
@@ -195,6 +211,7 @@ private fun String.isMarkdownMeta(): Boolean {
     val text = trimStart()
     return text.startsWith("*") ||
         text.startsWith("[") ||
+        text.startsWith("![") ||
         text.startsWith("#") ||
         text.startsWith("- ")
 }

@@ -1,5 +1,8 @@
 package space.nicart.watchbox.ui.tv
 
+import space.nicart.watchbox.core.ui.LocalReduceMotion
+import space.nicart.watchbox.core.ui.WbMotion
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
@@ -148,7 +151,7 @@ fun TvTabShell(
         // pixels and animates cheaply.
         val contentShift by animateDpAsState(
             targetValue = if (railFocused) RAIL_EXPANDED_SHIFT else 0.dp,
-            animationSpec = tween(180),
+            animationSpec = WbMotion.orSnap(LocalReduceMotion.current, WbMotion.defaultSpatial()),
             label = "contentShift",
         )
 

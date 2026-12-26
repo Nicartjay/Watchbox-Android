@@ -3,6 +3,7 @@ package space.nicart.watchbox.ui.player
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -11,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import space.nicart.watchbox.data.local.WatchBoxStore
 import space.nicart.watchbox.data.local.WatchHistoryEntry
 import space.nicart.watchbox.domain.AnimeDetail
@@ -134,6 +137,8 @@ data class PlayerUiState(
     val autoPlayNext: Boolean = true,
     /** Keep playing when the app is backgrounded; off by default. */
     val backgroundPlayback: Boolean = false,
+    /** Audio loudness normalizer (dynamic range compression + limiter) for balanced dialogue. */
+    val normalizeAudio: Boolean = false,
     val errorMessage: String? = null,
     val verificationRequest: Request? = null,
     /**
@@ -264,10 +269,28 @@ class PlayerViewModel(
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     private var resolveJob: Job? = null
+    private var preferredServerWaitJob: Job? = null
     private val verifyJobs = mutableMapOf<String, Job>()
     private val verifiedServerStreams = mutableMapOf<String, List<StreamOption>>()
     private var episodeJob: Job? = null
     private var autoNextJob: Job? = null
+
+    /** Sticky server & dub carried across episode switches during a playback session. */
+    private var preferredServer: String? = null
+    private var preferredDub: String? = null
+
+    /** Background next-episode stream preload state triggered near the end of an episode. */
+    private data class PreloadedEpisode(
+        val episodeUrl: String,
+        val streams: List<StreamOption>,
+        val verificationServers: List<ServerVerification>,
+        val isComplete: Boolean,
+    )
+
+    private var preloadJob: Job? = null
+    private var preloadedForUrl: String? = null
+    @Volatile
+    private var preloadedEpisode: PreloadedEpisode? = null
 
     /** Elapsed-time ticker for the resolve, cancelled with it. */
     private var resolveTicker: Job? = null
@@ -319,6 +342,7 @@ class PlayerViewModel(
             _uiState.value = _uiState.value.copy(
                 autoPlayNext = settings.autoPlayNext,
                 backgroundPlayback = settings.backgroundPlayback,
+                normalizeAudio = settings.normalizeAudio,
                 subtitleOffsetMs = settings.subtitleOffsetMs,
                 audioLanguage = settings.audioLanguage,
                 subtitlePreference = SubtitlePreference(
@@ -499,6 +523,7 @@ class PlayerViewModel(
 
     private fun resolve(episode: EpisodeEntry) {
         resolveJob?.cancel()
+        preferredServerWaitJob?.cancel()
         resolveTicker?.cancel()
         verifyJobs.values.forEach(Job::cancel)
         verifyJobs.clear()
@@ -536,29 +561,41 @@ class PlayerViewModel(
                 .filter(Char::isDigit)
                 .toIntOrNull()
 
-            // Fetched once rather than per emission: neither depends on which streams arrived,
-            // and a progressive source emits several times.
-            val offlineSubtitles = store
-                .downloadFor(sourceId, animeUrl, episode.url)
-                ?.allSubtitles
-                .orEmpty()
-                .map { track ->
-                    // Same labelling as the offline path: the two lists sit in one panel, so a
-                    // track must not be named differently depending on how it got there.
-                    SubtitleOption(
-                        label = offlineSubtitleLabel(track),
-                        url = track.url,
-                        language = track.language,
-                        isExternal = true,
-                        isDownloaded = true,
-                    )
-                }
+            val offlineSubtitles = loadOfflineSubtitles(episode.url)
 
+            val wantedServer = preferredServer
+            val wantedDub = preferredDub
             var playing = false
+            var latestMergedStreams: List<StreamOption> = emptyList()
+            var latestPendingVerifications: List<ServerVerification> = emptyList()
+
+            fun startPlaybackWith(
+                chosen: StreamOption?,
+                streams: List<StreamOption>,
+                verifications: List<ServerVerification>,
+                stillLoadingMore: Boolean,
+            ) {
+                if (playing) return
+                playing = true
+                preferredServerWaitJob?.cancel()
+                resolveTicker?.cancel()
+                if (chosen != null) {
+                    preferredServer = chosen.facets.server
+                    preferredDub = chosen.facets.dub
+                }
+                _uiState.value = _uiState.value.copy(
+                    isResolving = false,
+                    isLoadingMoreStreams = stillLoadingMore,
+                    streams = streams,
+                    verificationServers = verifications,
+                    selectedStream = chosen,
+                    externalSubtitles = offlineSubtitles,
+                    errorMessage = if (chosen == null) NO_STREAM else null,
+                ).withSubtitleSelection()
+                refreshOffsetCues()
+            }
 
             repository.streamBatchesFlow(sourceId, episode.url).collect { result ->
-                // A blocking extension may return after cancellation. Rapid reel swipes
-                // must never let that old response replace the newly selected episode.
                 currentCoroutineContext().ensureActive()
                 if (_uiState.value.episode?.url != episode.url) return@collect
                 result
@@ -572,13 +609,9 @@ class PlayerViewModel(
                         val pendingVerifications = batch.verificationServers.filterNot {
                             it.server in verifiedServerStreams
                         }
-                        // The first batch starts playback. Later ones only widen the picker.
-                        //
-                        // Re-choosing on every emission would restart the video each time a
-                        // backend answered: a viewer watching the stream that arrived first
-                        // would be interrupted because something else turned up. The choice is
-                        // made once, from what was available then, and changing it afterwards
-                        // is the viewer's to make.
+                        latestMergedStreams = mergedStreams
+                        latestPendingVerifications = pendingVerifications
+
                         if (playing) {
                             _uiState.value = _uiState.value.copy(
                                 streams = mergedStreams,
@@ -587,37 +620,53 @@ class PlayerViewModel(
                             return@onSuccess
                         }
 
-                        resolveTicker?.cancel()
-                        playing = true
+                        // If the viewer had a server selected on the previous episode, try to
+                        // keep that same server (at its highest resolution). When batch 1 doesn't
+                        // carry that server yet, give remaining servers a short grace window
+                        // before falling back to the best available stream.
+                        if (!wantedServer.isNullOrBlank()) {
+                            val onPreferred = pickHighestOnServer(mergedStreams, wantedServer, wantedDub)
+                            if (onPreferred != null) {
+                                startPlaybackWith(
+                                    chosen = onPreferred,
+                                    streams = mergedStreams,
+                                    verifications = pendingVerifications,
+                                    stillLoadingMore = true,
+                                )
+                            } else if (mergedStreams.isNotEmpty() && preferredServerWaitJob == null) {
+                                preferredServerWaitJob = viewModelScope.launch {
+                                    delay(PREFERRED_SERVER_WAIT_MS)
+                                    if (!playing && _uiState.value.episode?.url == episode.url &&
+                                        latestMergedStreams.isNotEmpty()
+                                    ) {
+                                        val fallback = pickInitialStream(
+                                            streams = latestMergedStreams,
+                                            preferredServer = wantedServer,
+                                            preferredDub = wantedDub,
+                                            preferredHeight = preferredHeight,
+                                        )
+                                        startPlaybackWith(
+                                            chosen = fallback,
+                                            streams = latestMergedStreams,
+                                            verifications = latestPendingVerifications,
+                                            stillLoadingMore = true,
+                                        )
+                                    }
+                                }
+                            }
+                            return@onSuccess
+                        }
 
-                        // Nearest at or below the setting - see defaultStream for why an exact
-                        // match was wrong, and why no setting means the source's own order is
-                        // kept.
                         val chosen = defaultStream(mergedStreams, preferredHeight)
-
-                        _uiState.value = _uiState.value.copy(
-                            isResolving = false,
-                            // Marks the picker incomplete without blanking the video: more
-                            // backends may still report in behind what is already playing.
-                            isLoadingMoreStreams = true,
+                        startPlaybackWith(
+                            chosen = chosen,
                             streams = mergedStreams,
-                            verificationServers = pendingVerifications,
-                            selectedStream = chosen,
-                            externalSubtitles = offlineSubtitles,
-                            errorMessage = if (chosen == null) NO_STREAM else null,
-                        ).withSubtitleSelection()
-
-                        // Loads the cues for the subtitle picked here.
-                        //
-                        // Without this a saved offset did nothing on a fresh episode: the
-                        // correction was restored from settings and shown in the panel, but the
-                        // cue list it needs was only ever fetched when the subtitle or the
-                        // offset changed. Resolution picks a subtitle without going through
-                        // either path, so the list stayed empty and the renderer fell back to
-                        // the player's own unshifted timing - the offset appeared to be ignored.
-                        refreshOffsetCues()
+                            verifications = pendingVerifications,
+                            stillLoadingMore = true,
+                        )
                     }
                     .onFailure { error ->
+                        preferredServerWaitJob?.cancel()
                         resolveTicker?.cancel()
                         _uiState.value = _uiState.value.copy(
                             isResolving = false,
@@ -628,14 +677,50 @@ class PlayerViewModel(
                     }
             }
 
-            // The flow is done, so nothing further is coming. Clearing this is what takes the
-            // spinner off the server button; a failure has already cleared it and set a message.
+            // Flow finished: if we were waiting on a preferred server that never appeared,
+            // immediately start playback with the best available stream from what arrived.
+            preferredServerWaitJob?.cancel()
+            if (!playing && latestMergedStreams.isNotEmpty() && _uiState.value.episode?.url == episode.url) {
+                val chosen = pickInitialStream(
+                    streams = latestMergedStreams,
+                    preferredServer = wantedServer,
+                    preferredDub = wantedDub,
+                    preferredHeight = preferredHeight,
+                )
+                startPlaybackWith(
+                    chosen = chosen,
+                    streams = latestMergedStreams,
+                    verifications = latestPendingVerifications,
+                    stillLoadingMore = false,
+                )
+            }
+
             resolveTicker?.cancel()
             _uiState.value = _uiState.value.copy(
                 isResolving = false,
                 isLoadingMoreStreams = false,
             )
         }
+    }
+
+    private suspend fun loadOfflineSubtitles(episodeUrl: String): List<SubtitleOption> = store
+        .downloadFor(sourceId, animeUrl, episodeUrl)
+        ?.allSubtitles
+        .orEmpty()
+        .map { track ->
+            SubtitleOption(
+                label = offlineSubtitleLabel(track),
+                url = track.url,
+                language = track.language,
+                isExternal = true,
+                isDownloaded = true,
+            )
+        }
+
+    fun toggleNormalizeAudio() {
+        val next = !_uiState.value.normalizeAudio
+        _uiState.value = _uiState.value.copy(normalizeAudio = next)
+        viewModelScope.launch { store.setNormalizeAudio(next) }
     }
 
     /**
@@ -685,10 +770,9 @@ class PlayerViewModel(
                     )
                     if (newStreams.isNotEmpty()) {
                         val currentFacets = current.selectedStream?.facets
-                        val chosen = pickStream(
+                        val chosen = pickHighestOnServer(
                             streams = merged,
                             server = newStreams.first().facets.server,
-                            quality = currentFacets?.quality,
                             dub = currentFacets?.dub,
                         ) ?: newStreams.first()
                         selectStream(chosen)
@@ -726,6 +810,9 @@ class PlayerViewModel(
     // ---------------------------------------------------------- selections
 
     fun selectStream(stream: StreamOption) {
+        val facets = stream.facets
+        preferredServer = facets.server
+        preferredDub = facets.dub
         _uiState.value = _uiState.value.copy(
             selectedStream = stream,
             embeddedSubtitleTracks = emptyList(),
@@ -1159,23 +1246,40 @@ class PlayerViewModel(
     fun goToEpisode(episode: EpisodeEntry) {
         if (episode.url == _uiState.value.episode?.url) return
 
+        // Preserve the currently playing server & dub so the next episode automatically lands
+        // on the same server (at its highest resolution).
+        _uiState.value.selectedStream?.facets?.let { currentFacets ->
+            preferredServer = currentFacets.server
+            preferredDub = currentFacets.dub
+        }
+
         episodeJob?.cancel()
         autoNextJob?.cancel()
         resolveJob?.cancel()
+        preferredServerWaitJob?.cancel()
         resolveTicker?.cancel()
         cuesJob?.cancel()
-        // Downloaded subtitles are dropped with the episode. They are timed against one
-        // specific release, so carrying them over would leave the next episode showing the
-        // previous one's dialogue - worse than no subtitles, because it looks like it works.
         subtitleJob?.cancel()
         downloadJob?.cancel()
         skipJob?.cancel()
         subtitles.clearCache()
 
+        // Consume a matching next-episode preload if one is ready; cancel unrelated preloads.
+        val cachedPreload = preloadedEpisode?.takeIf {
+            it.episodeUrl == episode.url && it.streams.isNotEmpty()
+        }
+        val keepPreloadRunning = cachedPreload != null && !cachedPreload.isComplete
+        if (!keepPreloadRunning) {
+            preloadJob?.cancel()
+            preloadJob = null
+            preloadedForUrl = null
+        }
+        preloadedEpisode = null
+
         _uiState.value = _uiState.value.copy(
             episode = episode,
-            isResolving = true,
-            isLoadingMoreStreams = false,
+            isResolving = cachedPreload == null,
+            isLoadingMoreStreams = keepPreloadRunning,
             resolveSeconds = 0,
             selectedStream = null,
             streams = emptyList(),
@@ -1187,31 +1291,137 @@ class PlayerViewModel(
             selectedEmbeddedSubtitleIndex = -1,
             embeddedSubtitleTracks = emptyList(),
             subtitleSearch = SubtitleSearchState.Idle,
-            // The previous episode's opening is not this one's.
             skipIntervals = emptyList(),
-            // Nor are its cues. Left in place they would be shifted against the new
-            // episode's clock, putting the wrong dialogue on screen - worse than no
-            // correction. `resolve` reloads them for whatever subtitle it picks.
             offsetCues = emptyList(),
         )
-        // Reset alongside them, or the guard would treat the next episode's identical
-        // subtitle URL as already loaded and never refetch. Some sources reuse a URL
-        // shape per episode, so this is not hypothetical.
         cuesLoadedFor = null
         lastHistoryWrite = 0L
 
-        // The downloaded copy first here as well, or moving to the next episode of a show that
-        // was downloaded whole would go back to the network for one that is already on disk -
-        // and fail outright with no connection.
         episodeJob = viewModelScope.launch {
             val offline = offlineEntryFor(episode.url)
             currentCoroutineContext().ensureActive()
             if (_uiState.value.episode?.url != episode.url) return@launch
             if (offline != null) {
+                preloadJob?.cancel()
+                preloadJob = null
+                preloadedForUrl = null
                 playOffline(offline)
+                refreshOffsetCues()
+            } else if (cachedPreload != null) {
+                val preferredHeight = store.currentSettings()
+                    .preferredQuality
+                    .filter(Char::isDigit)
+                    .toIntOrNull()
+                val offlineSubtitles = loadOfflineSubtitles(episode.url)
+                val chosen = pickInitialStream(
+                    streams = cachedPreload.streams,
+                    preferredServer = preferredServer,
+                    preferredDub = preferredDub,
+                    preferredHeight = preferredHeight,
+                )
+                if (chosen != null) {
+                    preferredServer = chosen.facets.server
+                    preferredDub = chosen.facets.dub
+                }
+                _uiState.value = _uiState.value.copy(
+                    isResolving = false,
+                    isLoadingMoreStreams = !cachedPreload.isComplete,
+                    streams = cachedPreload.streams,
+                    verificationServers = cachedPreload.verificationServers,
+                    selectedStream = chosen,
+                    externalSubtitles = offlineSubtitles,
+                    errorMessage = if (chosen == null) NO_STREAM else null,
+                ).withSubtitleSelection()
                 refreshOffsetCues()
             } else {
                 resolve(episode)
+            }
+        }
+    }
+
+    /**
+     * Silently resolves the next episode's streams when the current episode is near its end
+     * (<= 90 s remaining or >= 85% watched) and warms the matching server's connection so
+     * transitioning to Next Episode starts near-instantly.
+     */
+    private fun maybePreloadNextEpisode(positionMs: Long, durationMs: Long) {
+        if (!shouldPreloadNextEpisode(positionMs, durationMs)) return
+        val next = _uiState.value.nextEpisode ?: return
+        if (preloadedForUrl == next.url) return
+        preloadedForUrl = next.url
+        preloadJob?.cancel()
+
+        val wantedServer = _uiState.value.selectedStream?.facets?.server ?: preferredServer
+        val wantedDub = _uiState.value.selectedStream?.facets?.dub ?: preferredDub
+
+        preloadJob = viewModelScope.launch {
+            // Downloaded episodes already play instantaneously from disk.
+            if (offlineEntryFor(next.url) != null) return@launch
+
+            var warmed = false
+            repository.streamBatchesFlow(sourceId, next.url).collect { result ->
+                currentCoroutineContext().ensureActive()
+                result.onSuccess { batch ->
+                    val merged = batch.streams
+                    val snapshot = PreloadedEpisode(
+                        episodeUrl = next.url,
+                        streams = merged,
+                        verificationServers = batch.verificationServers,
+                        isComplete = false,
+                    )
+                    // If the user already transitioned to this preloaded episode while more
+                    // batches were still arriving, widen the live picker seamlessly.
+                    if (_uiState.value.episode?.url == next.url) {
+                        _uiState.value = _uiState.value.copy(
+                            streams = (merged + _uiState.value.streams).distinctBy { it.url },
+                            verificationServers = batch.verificationServers,
+                        )
+                    } else {
+                        preloadedEpisode = snapshot
+                    }
+
+                    if (!warmed && merged.isNotEmpty()) {
+                        val candidate = if (!wantedServer.isNullOrBlank()) {
+                            pickHighestOnServer(merged, wantedServer, wantedDub)
+                        } else {
+                            merged.firstOrNull()
+                        }
+                        if (candidate != null) {
+                            warmed = true
+                            launch { warmStreamConnection(candidate) }
+                        }
+                    }
+                }
+            }
+
+            if (_uiState.value.episode?.url == next.url) {
+                _uiState.value = _uiState.value.copy(isLoadingMoreStreams = false)
+            } else {
+                preloadedEpisode = preloadedEpisode?.copy(isComplete = true)
+            }
+        }
+    }
+
+    /** Lightweight DNS/TLS/CDN warmup for the preloaded next-episode stream (best-effort). */
+    private suspend fun warmStreamConnection(stream: StreamOption) {
+        if (stream.isLocal || stream.url.isBlank()) return
+        withContext(Dispatchers.IO) {
+            withTimeoutOrNull(3_000L) {
+                runCatching {
+                    val req = Request.Builder()
+                        .url(stream.url)
+                        .apply {
+                            stream.headers.forEach { (k, v) -> header(k, v) }
+                            if (!stream.isHls && !stream.isDash) {
+                                header("Range", "bytes=0-65535")
+                            }
+                        }
+                        .get()
+                        .build()
+                    PlayerFactory.sharedHttp.newCall(req).execute().use { resp ->
+                        resp.body?.source()?.readByteArray(minOf(16_384L, resp.body?.contentLength()?.coerceAtLeast(0L) ?: 16_384L))
+                    }
+                }
             }
         }
     }
@@ -1243,6 +1453,7 @@ class PlayerViewModel(
     /** Throttled to one write per 10s; [flushProgress] covers pause and exit. */
     fun onProgress(positionMs: Long, durationMs: Long) {
         if (durationMs <= 0L) return
+        maybePreloadNextEpisode(positionMs, durationMs)
         val now = System.currentTimeMillis()
         if (now - lastHistoryWrite < 10_000L) return
         lastHistoryWrite = now
@@ -1353,6 +1564,7 @@ class PlayerViewModel(
 }
 
 private const val TAG = "WbPlayer"
+private const val PREFERRED_SERVER_WAIT_MS = 2_500L
 
 /**
  * Names a subtitle stored with a download, as `English (Downloaded)`.

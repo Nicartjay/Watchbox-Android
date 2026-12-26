@@ -9,7 +9,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import space.nicart.watchbox.data.local.DownloadEntry
@@ -17,6 +19,8 @@ import space.nicart.watchbox.data.local.WatchBoxStore
 import space.nicart.watchbox.data.local.WatchHistoryEntry
 import space.nicart.watchbox.data.local.WatchlistEntry
 import space.nicart.watchbox.domain.AnimeCard
+import space.nicart.watchbox.domain.AnimeRepository
+import space.nicart.watchbox.domain.ContinueBannerArtwork
 import space.nicart.watchbox.download.DownloadController
 import space.nicart.watchbox.download.DownloadProgress
 import space.nicart.watchbox.download.DownloadStorage
@@ -24,6 +28,7 @@ import space.nicart.watchbox.download.DownloadStorage
 data class LibraryUiState(
     val myList: List<WatchlistEntry> = emptyList(),
     val continueWatching: List<WatchHistoryEntry> = emptyList(),
+    val topContinueArtwork: ContinueBannerArtwork? = null,
     val history: List<WatchHistoryEntry> = emptyList(),
     /**
      * Downloads, newest first, grouped by title in the UI rather than here.
@@ -44,7 +49,10 @@ class LibraryViewModel(
     private val store: WatchBoxStore,
     private val downloads: DownloadController,
     private val storage: DownloadStorage,
+    private val repository: AnimeRepository? = null,
 ) : ViewModel() {
+
+    private val _topContinueArtwork = MutableStateFlow<Pair<String, ContinueBannerArtwork?>?>(null)
 
     init {
         // Latches internally, so the repeated call from every screen that touches downloads
@@ -52,6 +60,32 @@ class LibraryViewModel(
         // first stop after a restart, and without this the registry would be shown
         // unreconciled.
         downloads.start()
+
+        if (repository != null) {
+            viewModelScope.launch {
+                store.history
+                    .map { entries ->
+                        entries
+                            .filterNot { it.isFinished }
+                            .filter { it.progress > 0.005f }
+                            .maxByOrNull { it.updatedAt }
+                    }
+                    .distinctUntilChanged { a, b -> a?.key == b?.key }
+                    .collect { top ->
+                        if (top == null) {
+                            _topContinueArtwork.value = null
+                        } else {
+                            val resolved = repository.continueBannerArtwork(
+                                animeUrl = top.animeUrl,
+                                title = top.title,
+                                sourceId = top.sourceId,
+                                sourceName = top.sourceName,
+                            )
+                            _topContinueArtwork.value = top.key to resolved
+                        }
+                    }
+            }
+        }
     }
 
     /** Active Library tab name, retained across navigation to Detail/Player and back. */
@@ -91,13 +125,17 @@ class LibraryViewModel(
         store.history,
         store.downloads,
         downloads.progress,
-    ) { watchlist, history, downloadEntries, progress ->
+        _topContinueArtwork,
+    ) { watchlist, history, downloadEntries, progress, bannerArt ->
+        val continueList = history
+            .filterNot { it.isFinished }
+            .filter { it.progress > 0.005f }
+            .sortedByDescending { it.updatedAt }
+        val topKey = continueList.firstOrNull()?.key
         LibraryUiState(
             myList = watchlist.sortedByDescending { it.addedAt },
-            continueWatching = history
-                .filterNot { it.isFinished }
-                .filter { it.progress > 0.005f }
-                .sortedByDescending { it.updatedAt },
+            continueWatching = continueList,
+            topContinueArtwork = bannerArt?.takeIf { it.first == topKey }?.second,
             history = history.sortedByDescending { it.updatedAt },
             // Active first, then newest. Something still downloading is what the user came
             // to check on; a finished file is not going anywhere.
@@ -139,11 +177,12 @@ class LibraryViewModel(
             store: WatchBoxStore,
             downloads: DownloadController,
             storage: DownloadStorage,
+            repository: AnimeRepository? = null,
         ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    LibraryViewModel(store, downloads, storage) as T
+                    LibraryViewModel(store, downloads, storage, repository) as T
             }
     }
 }

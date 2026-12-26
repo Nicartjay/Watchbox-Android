@@ -1,10 +1,25 @@
 package space.nicart.watchbox.ui.search
 
+import space.nicart.watchbox.extension.SourceCollection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class SearchScopeTest {
+
+    @Test
+    fun `default active collection is Movie and TV and switches cleanly to Shorts`() {
+        val defaultState = SearchUiState()
+        assertEquals(SourceCollection.STANDARD, defaultState.activeCollection)
+
+        val shortsState = defaultState.copy(
+            activeCollection = SourceCollection.SHORT_REELS,
+            sources = listOf(SearchSource(id = 77L, name = "Shorts Source")),
+            selectedSourceId = null,
+        )
+        assertEquals(SourceCollection.SHORT_REELS, shortsState.activeCollection)
+        assertEquals(77L, shortsState.effectiveSourceId())
+    }
 
     @Test
     fun `a sole installed source is queried directly`() {

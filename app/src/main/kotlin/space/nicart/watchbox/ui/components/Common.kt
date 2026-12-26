@@ -1,17 +1,17 @@
 package space.nicart.watchbox.ui.components
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import space.nicart.watchbox.core.ui.adaptiveFocus
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -38,10 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -50,21 +55,24 @@ import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.cinemaPressScale
+import space.nicart.watchbox.core.ui.liquidGlass
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.wb
-import space.nicart.watchbox.core.ui.wbType
 
 /**
- * Shared building blocks: screen scaffolds, images, headers, states.
- * Ported from NuvioMobile `core/ui/Components.kt`.
+ * Shared Hybrid Cinema Glass building blocks: screen scaffolds, images, circular glass buttons,
+ * luminous stadium pill CTAs, chips, and editorial empty/loading states.
  */
 
-/** Bottom inset that clears the floating nav pill (`App.kt:1909` uses 72dp). */
-val NavOverlayPadding: Dp = 72.dp
+/** Bottom inset that clears the docked Cinevia bottom navigation bar. */
+val NavOverlayPadding: Dp = 68.dp
 
 /**
- * A vertically-scrolling screen (`NuvioScreen`, `Components.kt:79-102`).
- * Sections pad themselves when [horizontalPadding] is zero.
+ * Vertically-scrolling screen scaffold with bottom inset clearing the floating dock.
  */
 @Composable
 fun WbScreen(
@@ -90,10 +98,7 @@ fun WbScreen(
     )
 }
 
-/**
- * Large page title (`NuvioScreenHeader`) — `displayLarge`: 38sp Bold with
- * -1.2sp tracking.
- */
+/** Large editorial page title. */
 @Composable
 fun WbScreenHeader(
     title: String,
@@ -104,7 +109,8 @@ fun WbScreenHeader(
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = title,
-            style = MaterialTheme.typography.displayLarge,
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
             color = tokens.colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -120,10 +126,7 @@ fun WbScreenHeader(
 }
 
 /**
- * Network image with a shimmer placeholder and a title-text fallback.
- *
- * Coil is given an explicit [ImageRequest] so crossfade is consistent whether the
- * bitmap comes from memory, disk or the network.
+ * Network image with a smooth cinema shimmer placeholder and a title-text fallback.
  */
 @Composable
 fun WbAsyncImage(
@@ -132,27 +135,13 @@ fun WbAsyncImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     fallbackLabel: String? = null,
-    /**
-     * Where the image sits when it does not fill its box.
-     *
-     * Only matters with [ContentScale.Fit], which letterboxes: a wide logo in a taller
-     * box is centred by default, which reads as an indent when everything beside it is
-     * left-aligned.
-     */
     alignment: Alignment = Alignment.Center,
-    /**
-     * Draw nothing while loading or on failure, instead of a filled placeholder.
-     *
-     * For an image laid *over* other artwork - a hero logo - the opaque surface
-     * placeholder is worse than an empty gap: it covers the backdrop with a solid
-     * block for as long as the request takes, which reads as a rendering fault.
-     * A poster in a grid still wants the placeholder, so this is opt-in.
-     */
     transparentPlaceholder: Boolean = false,
     colorFilter: ColorFilter? = null,
+    highQuality: Boolean = false,
 ) {
     val tokens = MaterialTheme.wb
-    val placeholderColor = if (transparentPlaceholder) Color.Transparent else tokens.colors.surface
+    val placeholderColor = if (transparentPlaceholder) Color.Transparent else tokens.colors.surfaceContainerLow
 
     if (url.isNullOrBlank()) {
         Box(
@@ -175,13 +164,18 @@ fun WbAsyncImage(
     }
 
     val context = LocalContext.current
-    val request = remember(context, url) {
+    val request = remember(context, url, highQuality) {
         ImageRequest.Builder(context)
             .data(url)
-            .memoryCacheKey(url)
+            .memoryCacheKey(if (highQuality) "$url#hd" else url)
             .diskCacheKey(url)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
+            .apply {
+                if (highQuality) {
+                    precision(Precision.EXACT)
+                }
+            }
             .crossfade(220)
             .build()
     }
@@ -199,6 +193,7 @@ fun WbAsyncImage(
             contentScale = contentScale,
             alignment = alignment,
             colorFilter = colorFilter,
+            filterQuality = if (highQuality) FilterQuality.High else FilterQuality.Low,
             onState = { loadState = it },
             modifier = Modifier.fillMaxSize(),
         )
@@ -233,41 +228,96 @@ fun WbAsyncImage(
 }
 
 /**
- * Diameter of the circular overlay buttons.
- *
- * Shared so a control placed beside one of them can offset itself by the right amount
- * without restating the number - two copies of it drift apart the moment either moves.
+ * Diameter of circular Liquid Glass overlay buttons (48dp satisfies Android's touch target minimum).
  */
-val WbOverlayButtonSize: Dp = 40.dp
+val WbOverlayButtonSize: Dp = 48.dp
 
-/** Soft-rounded translucent back button. */
+/**
+ * Circular Liquid Glass icon button for top bars, overlays, and modals.
+ */
+@Composable
+fun WbGlassIconButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = WbOverlayButtonSize,
+    iconSize: Dp = 22.dp,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    tint: Color? = null,
+    @Suppress("UNUSED_PARAMETER") variant: GlassVariant = GlassVariant.Clear,
+    frameless: Boolean = false,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = rememberFocusInteraction()
+    val effectiveTint = tint ?: if (active) tokens.colors.accent else tokens.colors.textPrimary
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .adaptiveFocus(interaction, CircleShape, scale = false)
+            .cinemaPressScale(interaction, enabled = enabled)
+            .clip(CircleShape)
+            .then(
+                when {
+                    frameless -> Modifier
+                    active -> Modifier
+                        .background(tokens.colors.accent.copy(alpha = 0.16f))
+                        .border(1.dp, tokens.colors.accent.copy(alpha = 0.50f), CircleShape)
+                    else -> Modifier
+                        .background(
+                            if (tokens.colors.isLight) tokens.colors.surface.copy(alpha = 0.88f)
+                            else Color.Black.copy(alpha = 0.42f),
+                        )
+                        .border(1.dp, tokens.colors.borderDefault, CircleShape)
+                },
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) effectiveTint else effectiveTint.copy(alpha = 0.35f),
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/** Circular editorial back button (`48.dp` hit target), frameless by default over dark bars. */
 @Composable
 fun WbBackButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = WbOverlayButtonSize,
     background: Color? = null,
+    frameless: Boolean = false,
+    tint: Color? = null,
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val buttonShape = RoundedCornerShape(12.dp)
+
     Box(
         modifier = modifier
             .size(size)
-            // Before clip, or the stroke is clipped away at the button's edge.
-            .adaptiveFocus(interaction, buttonShape, scale = false)
-            .clip(buttonShape)
+            .adaptiveFocus(interaction, CircleShape, scale = false)
+            .cinemaPressScale(interaction)
+            .clip(CircleShape)
             .then(
-                if (background != null) {
+                if (frameless) {
                     Modifier
-                        .background(background)
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), buttonShape)
                 } else {
                     Modifier
+                        .background(background ?: tokens.colors.surfaceContainerLow.copy(alpha = 0.88f))
+                        .border(1.dp, tokens.colors.borderDefault, CircleShape)
                 },
             )
-            // The same interaction source the outline watches. A separate one here would
-            // leave the button focusable but undrawn, which is what it was.
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -278,8 +328,8 @@ fun WbBackButton(
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
             contentDescription = "Back",
-            tint = tokens.colors.textPrimary,
-            modifier = Modifier.size(24.dp),
+            tint = tint ?: tokens.colors.textPrimary,
+            modifier = Modifier.size(22.dp),
         )
     }
 }
@@ -297,16 +347,7 @@ fun WbLoading(modifier: Modifier = Modifier, size: Dp = 34.dp) {
     }
 }
 
-/**
- * Spinner with a line saying what is being waited for, and for how long.
- *
- * [seconds] shows only once it passes [slowAfterSeconds], which is where a wait
- * stops reading as normal and starts reading as a hang.
- *
- * Deliberately silent about *which* server is being tried: a source resolves all
- * of them inside one suspend call and reports nothing until it returns, so naming
- * one would be invented detail.
- */
+/** Spinner with status readout for stream resolution. */
 @Composable
 fun WbLoadingStatus(
     label: String,
@@ -345,7 +386,7 @@ fun WbLoadingStatus(
     }
 }
 
-/** Empty / error state with an optional retry. */
+/** Editorial empty / error state with an optional stadium pill CTA. */
 @Composable
 fun WbEmptyState(
     title: String,
@@ -360,11 +401,12 @@ fun WbEmptyState(
             .fillMaxWidth()
             .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
             color = tokens.colors.textPrimary,
             textAlign = TextAlign.Center,
         )
@@ -377,26 +419,110 @@ fun WbEmptyState(
             )
         }
         if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(4.dp))
             WbPillButton(label = actionLabel, onClick = onAction)
         }
     }
 }
 
-/** White pill CTA: `onBackground` fill, `background` label (Nuvio's Play button). */
+/**
+ * Luminous cinema primary stadium pill CTA (`#F8F9FA` fill, `#08090C` dark ink, 48dp height).
+ */
 @Composable
 fun WbPillButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     leadingIcon: (@Composable () -> Unit)? = null,
+    shadowElevation: Dp = 0.dp,
+    horizontalPadding: Dp = 24.dp,
+    verticalPadding: Dp = 10.dp,
+    minHeight: Dp = 46.dp,
+    enabled: Boolean = true,
 ) {
     val tokens = MaterialTheme.wb
+    val interaction = rememberFocusInteraction()
+    val pillShape = RoundedCornerShape(999.dp)
+
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(tokens.colors.textPrimary)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .defaultMinSize(minHeight = minHeight)
+            .then(
+                if (shadowElevation > 0.dp && enabled) {
+                    Modifier.shadow(
+                        elevation = shadowElevation,
+                        shape = pillShape,
+                        ambientColor = tokens.colors.heroPrimaryCta.copy(alpha = 0.55f),
+                        spotColor = tokens.colors.heroPrimaryCta.copy(alpha = 0.75f),
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .adaptiveFocus(interaction, pillShape, scale = false, borderColor = tokens.colors.textPrimary)
+            .cinemaPressScale(interaction, enabled = enabled)
+            .clip(pillShape)
+            .background(
+                if (enabled) tokens.colors.heroPrimaryCta
+                else tokens.colors.heroPrimaryCta.copy(alpha = 0.38f),
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            leadingIcon?.invoke()
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                ),
+                fontWeight = FontWeight.SemiBold,
+                color = if (enabled) tokens.colors.heroOnPrimaryCta else tokens.colors.heroOnPrimaryCta.copy(alpha = 0.6f),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/**
+ * Outlined dark editorial secondary stadium pill CTA matching Cinevia controls.
+ */
+@Composable
+fun WbGlassButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") variant: GlassVariant = GlassVariant.Clear,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = rememberFocusInteraction()
+    val pillShape = RoundedCornerShape(999.dp)
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 46.dp)
+            .adaptiveFocus(interaction, pillShape, scale = false)
+            .cinemaPressScale(interaction)
+            .clip(pillShape)
+            .background(tokens.colors.surfaceContainerLow.copy(alpha = 0.88f))
+            .border(1.dp, tokens.colors.borderDefault, pillShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 22.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -406,14 +532,15 @@ fun WbPillButton(
             leadingIcon?.invoke()
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleMedium,
-                color = tokens.colors.background,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                color = tokens.colors.textPrimary,
             )
         }
     }
 }
 
-/** Rounded chip used for filters and season selectors. */
+/** Outlined Cinevia stadium chip used for filters, moods, and pickers. */
 @Composable
 fun WbChip(
     label: String,
@@ -423,23 +550,34 @@ fun WbChip(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = remember { MutableInteractionSource() }
+    val chipShape = RoundedCornerShape(999.dp)
+
     Box(
         modifier = modifier
-            .adaptiveFocus(interaction, RoundedCornerShape(10.dp), scale = false)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) tokens.colors.accent else tokens.colors.surfaceCard)
-            // Outline, not scale: chips sit in rows whose height is fixed by their
-            // neighbours, so scaling would push adjacent chips around.
+            .defaultMinSize(minHeight = 38.dp)
+            .adaptiveFocus(interaction, chipShape, scale = false)
+            .cinemaPressScale(interaction)
+            .clip(chipShape)
+            .background(if (selected) tokens.colors.accent else Color.Transparent)
+            .then(
+                if (selected) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, tokens.colors.borderDefault, chipShape)
+                },
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary,
         )
     }

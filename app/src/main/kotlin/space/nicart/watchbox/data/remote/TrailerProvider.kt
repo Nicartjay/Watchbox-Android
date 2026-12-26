@@ -6,6 +6,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -46,6 +47,18 @@ interface TrailerProvider {
      */
     suspend fun trailer(tmdbId: Int, imdbId: String?, isMovie: Boolean): Trailer? =
         trailer(tmdbId, isMovie)
+
+    /**
+     * Resolves a trailer whose URL is not in [excludedUrls]. Used when a primary provider's
+     * stream fails inside ExoPlayer so [FallbackTrailers] can seamlessly advance to the next
+     * provider without retrying the broken URL.
+     */
+    suspend fun trailerExcluding(
+        tmdbId: Int,
+        imdbId: String?,
+        isMovie: Boolean,
+        excludedUrls: Set<String>,
+    ): Trailer? = trailer(tmdbId, imdbId, isMovie)?.takeIf { it.url !in excludedUrls }
 }
 
 /**
@@ -59,10 +72,20 @@ class FallbackTrailers(private vararg val providers: TrailerProvider) : TrailerP
     override suspend fun trailer(tmdbId: Int, isMovie: Boolean): Trailer? =
         trailer(tmdbId, null, isMovie)
 
-    override suspend fun trailer(tmdbId: Int, imdbId: String?, isMovie: Boolean): Trailer? {
+    override suspend fun trailer(tmdbId: Int, imdbId: String?, isMovie: Boolean): Trailer? =
+        trailerExcluding(tmdbId, imdbId, isMovie, emptySet())
+
+    override suspend fun trailerExcluding(
+        tmdbId: Int,
+        imdbId: String?,
+        isMovie: Boolean,
+        excludedUrls: Set<String>,
+    ): Trailer? {
         for (provider in providers) {
-            val found = runCatching { provider.trailer(tmdbId, imdbId, isMovie) }.getOrNull()
-            if (found != null) return found
+            val found = runCatching {
+                provider.trailerExcluding(tmdbId, imdbId, isMovie, excludedUrls)
+            }.getOrNull()
+            if (found != null && found.url !in excludedUrls) return found
         }
         return null
     }
@@ -94,14 +117,16 @@ class WeCollegeTrailerApi(private val client: HttpClient) : TrailerProvider {
         cache[id]?.let { return it }
         if (id in misses) return null
 
-        val body = runCatching {
-            val response: HttpResponse = client.get("$BASE/getOldestTrailer?id=$id") {
-                header("User-Agent", SheguTrailerApi.USER_AGENT)
-            }
-            if (response.status.value == 404) return@runCatching SheguTrailerApi.NOT_FOUND
-            if (!response.status.isSuccess()) return@runCatching null
-            response.body<String>()
-        }.getOrNull() ?: return null
+        val body = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+            runCatching {
+                val response: HttpResponse = client.get("$BASE/getOldestTrailer?id=$id") {
+                    header("User-Agent", SheguTrailerApi.USER_AGENT)
+                }
+                if (response.status.value == 404) return@runCatching SheguTrailerApi.NOT_FOUND
+                if (!response.status.isSuccess()) return@runCatching null
+                response.body<String>()
+            }.getOrNull()
+        } ?: return null
 
         val trailer = if (body == SheguTrailerApi.NOT_FOUND) null else parse(body)
         if (trailer == null) {
@@ -114,6 +139,9 @@ class WeCollegeTrailerApi(private val client: HttpClient) : TrailerProvider {
 
     internal companion object {
         const val BASE = "https://trailers.wecollege.net"
+
+        /** Tight cap so a slow/hung WeCollege edge falls over to YouTube quickly. */
+        const val REQUEST_TIMEOUT_MS: Long = 4_000L
 
         private val QUALITY_ORDER = listOf("1080p", "720p", "480p", "SD", "AUTO")
 

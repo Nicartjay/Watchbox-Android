@@ -1,5 +1,10 @@
 package space.nicart.watchbox.ui.player
 
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.ui.graphics.Color
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -108,52 +114,50 @@ fun SkipSegmentButton(
         // the time the button animates out, and reading it there would blank the text mid-exit.
         val shown = active ?: return@AnimatedVisibility
 
-        val skipShape = RoundedCornerShape(SKIP_CORNER)
+        val skipShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
-        Row(
+        Box(
             modifier = Modifier
                 .focusRequester(focusRequester)
-                .adaptiveFocus(interaction, skipShape, scale = false)
+                .adaptiveFocus(interaction, skipShape, scale = true)
+                .cinemaPressScale(interaction)
+                .defaultMinSize(minWidth = 104.dp, minHeight = 46.dp)
                 .clip(skipShape)
-                .background(tokens.colors.surfaceElevated.copy(alpha = 0.94f))
-                .border(1.dp, tokens.colors.accent.copy(alpha = 0.52f), skipShape)
+                .background(tokens.colors.surfaceElevated.copy(alpha = 0.92f))
+                .border(1.dp, tokens.colors.accent.copy(alpha = 0.55f), skipShape)
                 .clickable(
                     interactionSource = interaction,
                     indication = LocalIndication.current,
                 ) { onSkip(shown.endMs) }
-                .padding(horizontal = 16.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 20.dp, vertical = 11.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = stringResource(
-                    when (shown.kind) {
-                        SkipKind.OPENING -> R.string.player_skip_intro
-                        SkipKind.ENDING -> R.string.player_skip_outro
-                        SkipKind.RECAP -> R.string.player_skip_recap
-                    },
-                ),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = tokens.colors.textPrimary,
-            )
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
-                contentDescription = null,
-                tint = tokens.colors.accent,
-                modifier = Modifier.size(20.dp),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        when (shown.kind) {
+                            SkipKind.OPENING -> R.string.player_skip_intro
+                            SkipKind.ENDING -> R.string.player_skip_outro
+                            SkipKind.RECAP -> R.string.player_skip_recap
+                        },
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.colors.textPrimary,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = null,
+                    tint = tokens.colors.accent,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
-
-/**
- * Corner radius for the skip button.
- *
- * Enough to match the surrounding chrome without becoming a pill - a fully circular end reads as
- * a floating chip rather than something to press.
- */
-private val SKIP_CORNER = 12.dp
 
 /** Matches the panel and control focus retries; see [SkipSegmentButton]. */
 private const val SKIP_FOCUS_ATTEMPTS = 12

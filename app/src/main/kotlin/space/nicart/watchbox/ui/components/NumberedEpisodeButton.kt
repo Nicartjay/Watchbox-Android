@@ -6,6 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,6 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.cinemaPressScale
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.wb
 
@@ -35,7 +39,7 @@ internal fun numberedEpisodeColumns(width: Dp): Int =
     ((width + EPISODE_NUMBER_GAP) / (EPISODE_NUMBER_MIN_SIZE + EPISODE_NUMBER_GAP))
         .toInt().coerceAtLeast(1)
 
-/** A number-only square, shared by the short-drama detail page and player picker. */
+/** A borderless tonal number tile shared by the short-drama detail page and player picker. */
 @Composable
 internal fun NumberedEpisodeButton(
     number: String,
@@ -57,13 +61,22 @@ internal fun NumberedEpisodeButton(
         modifier = modifier
             .aspectRatio(1f)
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(if (isCurrent) tokens.colors.accent else tokens.colors.surfaceCard)
-            .border(
-                width = 1.dp,
-                color = if (watched) tokens.colors.accent.copy(alpha = 0.6f)
-                    else tokens.colors.textMuted.copy(alpha = 0.2f),
-                shape = shape,
+            .background(
+                when {
+                    isCurrent -> tokens.colors.accent
+                    else -> tokens.colors.surfaceContainerHigh
+                },
+            )
+            .then(
+                if (isCurrent) {
+                    Modifier
+                } else if (watched) {
+                    Modifier.border(1.dp, tokens.colors.accent.copy(alpha = 0.45f), shape)
+                } else {
+                    Modifier
+                },
             )
             .combinedClickable(
                 interactionSource = interaction,
@@ -91,5 +104,15 @@ internal fun NumberedEpisodeButton(
             },
             maxLines = 1,
         )
+        if (watched && !isCurrent) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(tokens.colors.accent),
+            )
+        }
     }
 }

@@ -1,5 +1,12 @@
 package space.nicart.watchbox.ui.player
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.LiquidGlassSurface
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -361,21 +368,18 @@ private fun ReelIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
+    LiquidGlassSurface(
+        shape = CircleShape,
+        variant = GlassVariant.Clear,
         modifier = modifier
-            .size(46.dp)
-            .clip(shape)
-            .background(Color.Black.copy(alpha = 0.50f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), shape),
+            .size(48.dp)
+            .clickable(enabled = enabled, onClick = onClick),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = Color.White.copy(alpha = if (enabled) 1f else 0.3f),
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(22.dp),
         )
     }
 }

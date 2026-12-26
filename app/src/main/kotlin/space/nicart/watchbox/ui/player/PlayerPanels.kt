@@ -1,5 +1,10 @@
 package space.nicart.watchbox.ui.player
 
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.LiquidGlassSurface
+import space.nicart.watchbox.core.ui.WbTokens
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -26,8 +31,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -37,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
@@ -44,6 +52,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.foundation.layout.Spacer
@@ -56,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -87,9 +97,11 @@ import space.nicart.watchbox.ui.components.EPISODE_NUMBER_GAP
 import space.nicart.watchbox.ui.components.EPISODE_NUMBER_MIN_SIZE
 import space.nicart.watchbox.ui.components.NumberedEpisodeButton
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import space.nicart.watchbox.ui.detail.episodeListTitle
 
 /**
  * Player side panels + skip button.
@@ -150,6 +162,7 @@ internal fun PlayerPanels(
     onSelectAudioTrack: (Int) -> Unit = {},
     /** Opens the visible WebView for a server that needs manual Cloudflare verification. */
     onVerifyServer: (ServerVerification) -> Unit = {},
+    onToggleNormalizeAudio: () -> Unit = {},
 ) {
     val visible = panel != PlayerPanel.NONE
     val panelFocus = remember { FocusRequester() }
@@ -279,10 +292,9 @@ internal fun PlayerPanels(
                                     }
                                 } else {
                                     servers.getOrNull(index - pendingVerifications.size)?.let { server ->
-                                        pickStream(
+                                        pickHighestOnServer(
                                             streams = state.streams,
                                             server = server,
-                                            quality = current?.quality,
                                             dub = current?.dub,
                                         )?.let(onSelectStream)
                                     }
@@ -339,16 +351,11 @@ internal fun PlayerPanels(
                     // Both kinds of audio choice in one panel. The tracks in the file come
                     // first: they apply instantly, whereas a dub row swaps the stream and
                     // rebuffers, so the cheaper choice is the one in reach.
-                    PlayerPanel.DUB -> {
+                    PlayerPanel.DUB -> Column {
                         val current = state.selectedStream?.facets
                         val dubs = state.streams.dubOptions(current?.server)
-                        // Shares the subtitle panel's wording: "in this file" means the same
-                        // thing about a track whichever kind it is.
                         val inFileLabel = stringResource(R.string.player_subtitle_embedded)
                         val otherLabel = stringResource(R.string.player_audio_other_streams)
-
-                        // A dub row is only distinguishable from a track row by its note, so
-                        // the notes are only worth drawing when both kinds are present.
                         val mixed = embeddedAudioTracks.isNotEmpty() && dubs.isNotEmpty()
 
                         PanelList(
@@ -356,9 +363,6 @@ internal fun PlayerPanels(
                             entries = embeddedAudioTracks.map { it.label } + dubs,
                             selectedIndex = when {
                                 selectedAudioIndex >= 0 -> selectedAudioIndex
-                                // Falls through to the dub rows only when no track is
-                                // overridden, so the highlight sits on whichever choice is
-                                // actually in effect.
                                 else -> dubs.indexOf(current?.dub)
                                     .takeIf { it >= 0 }
                                     ?.plus(embeddedAudioTracks.size)
@@ -383,6 +387,17 @@ internal fun PlayerPanels(
                                     }
                                 }
                             },
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+
+                        PanelActionRow(
+                            label = stringResource(R.string.settings_normalize_audio),
+                            onClick = onToggleNormalizeAudio,
+                            icon = Icons.Rounded.GraphicEq,
+                            value = if (state.normalizeAudio) "On" else "Off",
+                            highlighted = state.normalizeAudio,
                         )
                     }
 
@@ -529,24 +544,29 @@ private fun PlayerPanelSurface(
     onFocusPresent: (Boolean) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val tokens = MaterialTheme.wb
-    val drawerShape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
-    Box(
+    val drawerShape = RoundedCornerShape(WbTokens.Radius.sheet)
+    LiquidGlassSurface(
+        shape = drawerShape,
+        variant = GlassVariant.Regular,
+        contentAlignment = Alignment.TopStart,
         modifier = Modifier
-            .widthIn(max = 400.dp)
+            .padding(top = 12.dp, bottom = 12.dp, end = 12.dp)
+            .widthIn(max = 392.dp)
             .fillMaxWidth(0.88f)
-            .fillMaxHeight()
-            .clip(drawerShape)
-            .background(tokens.colors.surfaceElevated)
-            .border(1.dp, tokens.colors.borderSubtle, drawerShape)
-            // Keeps D-pad focus inside the panel.
-            .focusRequester(panelFocus)
-            .onFocusChanged { onFocusPresent(it.hasFocus) }
-            .focusProperties { exit = { FocusRequester.Cancel } }
-            .focusGroup()
-            .padding(22.dp),
+            .fillMaxHeight(),
     ) {
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                // Keeps D-pad focus inside the panel.
+                .focusRequester(panelFocus)
+                .onFocusChanged { onFocusPresent(it.hasFocus) }
+                .focusProperties { exit = { FocusRequester.Cancel } }
+                .focusGroup()
+                .padding(22.dp),
+        ) {
+            content()
+        }
     }
 }
 
@@ -676,6 +696,7 @@ private fun SubtitleResultList(
                     .fillMaxWidth()
                     .adaptiveFocus(interaction, RoundedCornerShape(12.dp), scale = false)
                     .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
                     .clickable(
                         interactionSource = interaction,
                         indication = LocalIndication.current,
@@ -683,7 +704,7 @@ private fun SubtitleResultList(
                         // request that would finish out of order.
                         enabled = downloadingId == null,
                     ) { onApply(result) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 13.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -789,9 +810,9 @@ private fun PanelList(
         ) {
             Box(
                 modifier = Modifier
-                    .width(3.5.dp)
-                    .height(20.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .width(3.dp)
+                    .height(18.dp)
+                    .clip(CircleShape)
                     .background(tokens.colors.accent),
             )
             Text(
@@ -807,7 +828,7 @@ private fun PanelList(
                 .fillMaxWidth()
                 .weight(1f, fill = false)
                 .padding(top = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             itemsIndexed(entries) { index, label ->
                 val selected = index == selectedIndex
@@ -819,18 +840,13 @@ private fun PanelList(
                         .adaptiveFocus(interaction, rowShape, scale = false)
                         .clip(rowShape)
                         .background(
-                            if (selected) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard,
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) tokens.colors.accent.copy(alpha = 0.48f) else tokens.colors.borderSubtle,
-                            shape = rowShape,
+                            if (selected) tokens.colors.accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f),
                         )
                         .clickable(
                             interactionSource = interaction,
                             indication = LocalIndication.current,
                         ) { onSelect(index) }
-                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -919,77 +935,222 @@ private fun EpisodePanel(
             return@Column
         }
 
+        val seasonGroups = remember(state.episodes) {
+            groupEpisodesBySeason(state.episodes)
+        }
+        val namedSeasons = remember(seasonGroups) {
+            seasonGroups.mapNotNull { it.season }
+        }
+        val showSeasonHeaders = namedSeasons.size > 1 ||
+            (namedSeasons.size == 1 && seasonGroups.size > 1)
+        val activeSeason = state.episode?.season
+
+        // Precompute the LazyColumn item index of each season header + the currently playing row
+        // so opening the panel lands right on the active episode and season chips jump smoothly.
+        val (seasonHeaderIndex, activeItemIndex) = remember(seasonGroups, showSeasonHeaders, state.episode?.url) {
+            val headerMap = HashMap<Int, Int>()
+            var cursor = 0
+            var activeIdx = 0
+            seasonGroups.forEach { group ->
+                if (showSeasonHeaders && group.season != null) {
+                    headerMap[group.season] = cursor
+                    cursor++
+                }
+                group.episodes.forEach { ep ->
+                    if (ep.url == state.episode?.url) activeIdx = cursor
+                    cursor++
+                }
+            }
+            headerMap to activeIdx
+        }
+
+        val listState = rememberLazyListState(
+            initialFirstVisibleItemIndex = (activeItemIndex - 1).coerceAtLeast(0),
+        )
+        val scope = rememberCoroutineScope()
+
+        if (namedSeasons.size > 1) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(namedSeasons, key = { "season-chip-$it" }) { seasonNum ->
+                    val isCurrentSeason = seasonNum == activeSeason
+                    val chipShape = RoundedCornerShape(999.dp)
+                    val chipInteraction = rememberFocusInteraction()
+                    Box(
+                        modifier = Modifier
+                            .adaptiveFocus(chipInteraction, chipShape, scale = false)
+                            .clip(chipShape)
+                            .background(
+                                if (isCurrentSeason) tokens.colors.accent.copy(alpha = 0.22f)
+                                else Color.White.copy(alpha = 0.08f),
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isCurrentSeason) tokens.colors.accent.copy(alpha = 0.65f)
+                                else Color.White.copy(alpha = 0.12f),
+                                shape = chipShape,
+                            )
+                            .clickable(
+                                interactionSource = chipInteraction,
+                                indication = LocalIndication.current,
+                            ) {
+                                seasonHeaderIndex[seasonNum]?.let { targetIdx ->
+                                    scope.launch { listState.animateScrollToItem(targetIdx) }
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "Season $seasonNum",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isCurrentSeason) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isCurrentSeason) tokens.colors.accent else tokens.colors.textPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(top = 16.dp),
+                .padding(top = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(items = state.episodes, key = { it.url }) { episode ->
-                val selected = episode.url == state.episode?.url
-                val interaction = rememberFocusInteraction()
-                val rowShape = RoundedCornerShape(12.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .adaptiveFocus(interaction, rowShape, scale = false)
-                        .clip(rowShape)
-                        .background(
-                            if (selected) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard,
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) tokens.colors.accent.copy(alpha = 0.48f) else tokens.colors.borderSubtle,
-                            shape = rowShape,
-                        )
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = LocalIndication.current,
-                        ) { onSelect(episode) }
-                        .padding(horizontal = 13.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = episode.numberLabel?.let { "Episode $it" } ?: "",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) tokens.colors.accent else tokens.colors.textMuted,
-                        )
-                        Text(
-                            text = episode.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = tokens.colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (selected) {
-                        Box(
+            seasonGroups.forEachIndexed { groupIdx, group ->
+                if (showSeasonHeaders) {
+                    val seasonLabel = group.season?.let { "Season $it" } ?: "Episodes"
+                    val isCurrentGroup = group.season != null && group.season == activeSeason
+                    item(key = "season-header-${group.season ?: "other"}-$groupIdx") {
+                        Row(
                             modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(tokens.colors.accent),
-                            contentAlignment = Alignment.Center,
+                                .fillMaxWidth()
+                                .padding(
+                                    top = if (groupIdx == 0) 2.dp else 10.dp,
+                                    bottom = 2.dp,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = tokens.colors.onAccent,
-                                modifier = Modifier.size(14.dp),
+                            Text(
+                                text = seasonLabel.uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isCurrentGroup) tokens.colors.accent else tokens.colors.textSecondary,
+                                maxLines = 1,
                             )
+                            Text(
+                                text = "${group.episodes.size}",
+                                style = MaterialTheme.wbType.tabularSm,
+                                color = tokens.colors.textMuted,
+                                maxLines = 1,
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                thickness = 0.75.dp,
+                                color = if (isCurrentGroup) {
+                                    tokens.colors.accent.copy(alpha = 0.35f)
+                                } else {
+                                    Color.White.copy(alpha = 0.12f)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                items(items = group.episodes, key = { it.url }) { episode ->
+                    val selected = episode.url == state.episode?.url
+                    val interaction = rememberFocusInteraction()
+                    val rowShape = RoundedCornerShape(12.dp)
+                    val cleanTitle = remember(episode.displayName, episode.tmdbName, episode.numberLabel) {
+                        episode.episodeListTitle()
+                    }
+                    val epLabel = episode.numberLabel?.let { "Episode $it" }
+                    val showSubLabel = !epLabel.isNullOrBlank() &&
+                        !cleanTitle.equals(epLabel, ignoreCase = true)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .adaptiveFocus(interaction, rowShape, scale = false)
+                            .clip(rowShape)
+                            .background(
+                                if (selected) tokens.colors.accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f),
+                            )
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = LocalIndication.current,
+                            ) { onSelect(episode) }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (showSubLabel) {
+                                Text(
+                                    text = epLabel!!,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) tokens.colors.accent else tokens.colors.textMuted,
+                                )
+                            }
+                            Text(
+                                text = cleanTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = tokens.colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.colors.accent),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = tokens.colors.onAccent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+internal data class EpisodeSeasonGroup(
+    val season: Int?,
+    val episodes: List<EpisodeEntry>,
+)
+
+/** Groups episodes sequentially by [EpisodeEntry.season] while preserving episode order within each season. */
+internal fun groupEpisodesBySeason(episodes: List<EpisodeEntry>): List<EpisodeSeasonGroup> {
+    if (episodes.isEmpty()) return emptyList()
+    val groups = LinkedHashMap<Int?, MutableList<EpisodeEntry>>()
+    episodes.forEach { ep ->
+        groups.getOrPut(ep.season) { mutableListOf() }.add(ep)
+    }
+    return groups.entries
+        .sortedWith(compareBy(nullsLast()) { it.key })
+        .map { (season, list) -> EpisodeSeasonGroup(season = season, episodes = list) }
 }
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
@@ -1040,11 +1201,12 @@ private fun PanelActionRow(
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .adaptiveFocus(interaction, rowShape, scale = false)
             .clip(rowShape)
-            .background(tokens.colors.surfaceCard)
-            .border(
-                width = 1.dp,
-                color = if (highlighted) tokens.colors.warning.copy(alpha = 0.45f) else tokens.colors.borderSubtle,
-                shape = rowShape,
+            .background(
+                when {
+                    highlighted -> tokens.colors.warning.copy(alpha = 0.16f)
+                    enabled -> Color.White.copy(alpha = 0.08f)
+                    else -> Color.White.copy(alpha = 0.03f)
+                },
             )
             .clickable(
                 interactionSource = interaction,
@@ -1159,6 +1321,7 @@ private fun SubtitleSyncPanel(
                     .clip(RoundedCornerShape(10.dp))
                     .background(tokens.colors.warning.copy(alpha = 0.14f))
                     .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
@@ -1319,8 +1482,8 @@ private fun SyncMarkButton(
 
     val background = when {
         armed -> tokens.colors.accent
-        !enabled -> tokens.colors.surface
-        else -> tokens.colors.surfaceCard
+        !enabled -> Color.White.copy(alpha = 0.03f)
+        else -> Color.White.copy(alpha = 0.09f)
     }
     val content = when {
         armed -> tokens.colors.onAccent
@@ -1335,19 +1498,6 @@ private fun SyncMarkButton(
             .adaptiveFocus(interaction, RoundedCornerShape(14.dp), scale = false)
             .clip(RoundedCornerShape(14.dp))
             .background(background)
-            // An outline only while it is actionable: on a disabled button it would suggest
-            // something to press, and on the armed one the fill already carries the emphasis.
-            .then(
-                if (enabled && !armed) {
-                    Modifier.border(
-                        width = 1.dp,
-                        color = tokens.colors.accent.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(14.dp),
-                    )
-                } else {
-                    Modifier
-                },
-            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -1493,7 +1643,7 @@ private fun PanelChoiceRow(
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .adaptiveFocus(interaction, RoundedCornerShape(10.dp), scale = false)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) tokens.colors.accent else tokens.colors.surface)
+            .background(if (selected) tokens.colors.accent else Color.White.copy(alpha = 0.06f))
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,

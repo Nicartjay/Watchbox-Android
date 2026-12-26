@@ -22,19 +22,39 @@ class AppTabsTest {
     }
 
     @Test
-    fun `phones retain their five existing tabs`() {
+    fun `tablet and TV rail tabs include History before Library`() {
         assertEquals(
-            listOf(AppTab.HOME, AppTab.SEARCH, AppTab.BROWSE, AppTab.LIBRARY, AppTab.SETTINGS),
+            listOf(
+                AppTab.HOME,
+                AppTab.SEARCH,
+                AppTab.BROWSE,
+                AppTab.HISTORY,
+                AppTab.LIBRARY,
+                AppTab.SETTINGS,
+            ),
             appTabs(showShortReels = false),
         )
         assertFalse(AppTab.SHORT_REELS in appTabs(showShortReels = false))
     }
 
     @Test
+    fun `phone bottom bar puts History third and My Space rightmost without Settings`() {
+        val tabs = phoneTabs()
+        assertEquals(
+            listOf(AppTab.HOME, AppTab.BROWSE, AppTab.HISTORY, AppTab.LIBRARY),
+            tabs,
+        )
+        assertEquals(AppTab.HISTORY, tabs[2])
+        assertEquals(AppTab.LIBRARY, tabs.last())
+        assertFalse(AppTab.SETTINGS in tabs)
+        assertFalse(AppTab.SEARCH in tabs)
+    }
+
+    @Test
     fun `tablet and TV navigation add a single Short Reels section`() {
         val tabs = appTabs(showShortReels = true)
         assertEquals(1, tabs.count { it == AppTab.SHORT_REELS })
-        assertEquals(6, tabs.size)
+        assertEquals(7, tabs.size)
         assertEquals(
             appTabs(showShortReels = false),
             tabs.filterNot { it == AppTab.SHORT_REELS },

@@ -228,4 +228,42 @@ class ParsedDescriptionTest {
         assertEquals("", parseDescription("   ").summary)
         assertTrue(parseDescription(null).fields.isEmpty())
     }
+
+    // --------------------------------------------------- artwork stripping
+
+    @Test
+    fun `trailing markdown image is stripped completely from summary`() {
+        val separateLine = """
+            A haunting thriller set at a lakeside camp.
+
+            ![Backdrop](https://image.tmdb.org/t/p/original/abc.jpg)
+        """.trimIndent()
+        assertEquals("A haunting thriller set at a lakeside camp.", parseDescription(separateLine).summary)
+
+        val inline = "A haunting thriller set at a lakeside camp. ![Backdrop](https://image.tmdb.org/t/p/original/abc.jpg)"
+        assertEquals("A haunting thriller set at a lakeside camp.", parseDescription(inline).summary)
+    }
+
+    @Test
+    fun `trailing artwork link after rule is stripped from summary`() {
+        val input = """
+            **Studio:** Blumhouse
+            ---
+            A haunting thriller set at a lakeside camp.
+
+            [Backdrop](https://cdn.example/img)
+        """.trimIndent()
+        assertEquals("A haunting thriller set at a lakeside camp.", parseDescription(input).summary)
+    }
+
+    @Test
+    fun `bare artwork line is stripped while prose mentioning backdrop is preserved`() {
+        val input = """
+            Set against a dark backdrop.
+
+            !Backdrop
+            Backdrop
+        """.trimIndent()
+        assertEquals("Set against a dark backdrop.", parseDescription(input).summary)
+    }
 }

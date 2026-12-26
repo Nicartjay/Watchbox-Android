@@ -1,5 +1,10 @@
 package space.nicart.watchbox.ui.settings
 
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+import space.nicart.watchbox.core.ui.wbType
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -36,6 +41,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
@@ -52,6 +58,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
@@ -99,11 +106,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -134,14 +143,20 @@ import space.nicart.watchbox.data.local.POSTER_SCALE_MIN
 import space.nicart.watchbox.data.local.UI_SCALE_MAX
 import space.nicart.watchbox.data.local.UI_SCALE_MIN
 import space.nicart.watchbox.data.remote.AppUpdate
+import space.nicart.watchbox.data.remote.MDBLIST_PREFERENCES_URL
+import space.nicart.watchbox.data.remote.StreamingAvailabilityApi
 import space.nicart.watchbox.data.remote.ReleaseNote
 import space.nicart.watchbox.data.remote.SubtitleProvider
 import space.nicart.watchbox.extension.ExtensionUpdateCounts
 import space.nicart.watchbox.extension.SourceCollection
+import space.nicart.watchbox.extension.findRentaroSource
 import space.nicart.watchbox.extension.isShortReels
 import space.nicart.watchbox.extension.model.Extension
 import space.nicart.watchbox.ui.components.NavOverlayPadding
+import space.nicart.watchbox.ui.components.WbBackButton
 import space.nicart.watchbox.ui.components.WbChip
+import space.nicart.watchbox.ui.components.WbMarkdownText
+import space.nicart.watchbox.ui.components.WbPillButton
 import space.nicart.watchbox.ui.components.WbScreenHeader
 import space.nicart.watchbox.ui.components.sectionHorizontalPadding
 import space.nicart.watchbox.ui.download.DownloadDeleteDialog
@@ -202,6 +217,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onOpenExtensions: (SourceCollection) -> Unit = {},
     onOpenExtensionSettings: (Extension.Installed) -> Unit = {},
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -459,8 +475,14 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (onBack != null) {
+                            WbBackButton(
+                                onClick = onBack,
+                                frameless = true,
+                            )
+                        }
                         WbScreenHeader(
                             title = stringResource(R.string.title_settings),
                             modifier = Modifier.weight(1f),
@@ -633,6 +655,185 @@ private fun SettingsDetailPane(
 
         when (section) {
             SettingsSection.APPEARANCE -> {
+                val hasRentaro = findRentaroSource(installedExtensions) != null
+                if (hasRentaro) {
+                    item(key = "tmdb-exclusive-home") {
+                        var draftKey by remember(settings.mdblistApiKey) {
+                            mutableStateOf(settings.mdblistApiKey)
+                        }
+                        SettingsGroupCard {
+                            GroupedToggleRow(
+                                icon = Icons.Rounded.Movie,
+                                title = stringResource(R.string.settings_tmdb_exclusive_home),
+                                summary = stringResource(R.string.settings_tmdb_exclusive_home_summary),
+                                checked = settings.tmdbExclusiveHome,
+                                onCheckedChange = viewModel::setTmdbExclusiveHome,
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.wb.colors.borderSubtle.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_mdblist_key_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.wb.colors.textPrimary,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_mdblist_key_summary),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.wb.colors.textMuted,
+                                )
+                                val uriHandler = LocalUriHandler.current
+                                val linkInteraction = remember { MutableInteractionSource() }
+                                val linkShape = RoundedCornerShape(8.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .adaptiveFocus(linkInteraction, linkShape, scale = false)
+                                        .clip(linkShape)
+                                        .clickable(
+                                            interactionSource = linkInteraction,
+                                            indication = LocalIndication.current,
+                                        ) {
+                                            runCatching { uriHandler.openUri(MDBLIST_PREFERENCES_URL) }
+                                        }
+                                        .padding(vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.tmdb_explore_lists_get_key),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.wb.colors.accent,
+                                        textDecoration = TextDecoration.Underline,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.wb.colors.accent,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = draftKey,
+                                        onValueChange = { draftKey = it },
+                                        singleLine = true,
+                                        placeholder = {
+                                            Text(
+                                                text = stringResource(R.string.settings_mdblist_key_hint),
+                                                color = MaterialTheme.wb.colors.textMuted,
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    val changed = draftKey.trim() != settings.mdblistApiKey.trim()
+                                    WbPillButton(
+                                        label = stringResource(R.string.action_save),
+                                        onClick = { viewModel.setMdblistApiKey(draftKey) },
+                                        enabled = changed,
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.wb.colors.borderSubtle.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                            var draftSaKey by remember(settings.streamingAvailabilityApiKey) {
+                                mutableStateOf(settings.streamingAvailabilityApiKey)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_streaming_availability_key_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.wb.colors.textPrimary,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_streaming_availability_key_summary),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.wb.colors.textMuted,
+                                )
+                                val saUriHandler = LocalUriHandler.current
+                                val saLinkInteraction = remember { MutableInteractionSource() }
+                                val saLinkShape = RoundedCornerShape(8.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .adaptiveFocus(saLinkInteraction, saLinkShape, scale = false)
+                                        .clip(saLinkShape)
+                                        .clickable(
+                                            interactionSource = saLinkInteraction,
+                                            indication = LocalIndication.current,
+                                        ) {
+                                            runCatching {
+                                                saUriHandler.openUri(StreamingAvailabilityApi.DEVELOPER_PORTAL_URL)
+                                            }
+                                        }
+                                        .padding(vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_streaming_availability_get_key),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.wb.colors.accent,
+                                        textDecoration = TextDecoration.Underline,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.wb.colors.accent,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = draftSaKey,
+                                        onValueChange = { draftSaKey = it },
+                                        singleLine = true,
+                                        placeholder = {
+                                            Text(
+                                                text = stringResource(R.string.settings_streaming_availability_key_hint),
+                                                color = MaterialTheme.wb.colors.textMuted,
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    val saChanged = draftSaKey.trim() != settings.streamingAvailabilityApiKey.trim()
+                                    WbPillButton(
+                                        label = stringResource(R.string.action_save),
+                                        onClick = { viewModel.setStreamingAvailabilityApiKey(draftSaKey) },
+                                        enabled = saChanged,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item(key = "theme") {
                     SettingsSectionCard(
                         title = stringResource(R.string.settings_theme),
@@ -649,6 +850,21 @@ private fun SettingsDetailPane(
                             onEditCustom = onEditCustomPalette,
                             onDeleteCustom = { viewModel.deleteCustomPalette(it.id) },
                         )
+                    }
+                }
+
+                if (!isTv) {
+                    item(key = "nav-bar-style") {
+                        SettingsSectionCard(
+                            title = stringResource(R.string.settings_nav_bar_style),
+                            subtitle = stringResource(R.string.settings_nav_bar_style_summary),
+                            icon = Icons.Rounded.Tune,
+                        ) {
+                            NavBarStyleGallery(
+                                selected = settings.navBarStyle,
+                                onSelect = viewModel::setNavBarStyle,
+                            )
+                        }
                     }
                 }
 
@@ -712,6 +928,14 @@ private fun SettingsDetailPane(
                             summary = stringResource(R.string.settings_background_play_summary),
                             checked = settings.backgroundPlayback,
                             onCheckedChange = viewModel::setBackgroundPlayback,
+                        )
+                        InsetDivider()
+                        GroupedToggleRow(
+                            icon = Icons.Rounded.GraphicEq,
+                            title = stringResource(R.string.settings_normalize_audio),
+                            summary = stringResource(R.string.settings_normalize_audio_summary),
+                            checked = settings.normalizeAudio,
+                            onCheckedChange = viewModel::setNormalizeAudio,
                         )
                         InsetDivider()
                         GroupedToggleRow(
@@ -871,6 +1095,14 @@ private fun SettingsDetailPane(
                             badgeCount = shortReelsUpdates,
                             accent = true,
                             onClick = { onOpenExtensions(SourceCollection.SHORT_REELS) },
+                        )
+                        InsetDivider()
+                        GroupedToggleRow(
+                            icon = Icons.Rounded.SystemUpdate,
+                            title = stringResource(R.string.settings_auto_update_extensions),
+                            summary = stringResource(R.string.settings_auto_update_extensions_summary),
+                            checked = settings.autoUpdateExtensions,
+                            onCheckedChange = viewModel::setAutoUpdateExtensions,
                         )
                     }
                 }
@@ -1263,18 +1495,13 @@ private fun SettingsDetailPane(
 @Composable
 private fun VersionBadge(version: String, highlight: Boolean) {
     val tokens = MaterialTheme.wb
-    val bg = if (highlight) tokens.colors.accent.copy(alpha = 0.18f) else tokens.colors.surfaceCard
+    val bg = if (highlight) tokens.colors.accent.copy(alpha = 0.20f) else tokens.colors.surfaceContainerHigh
     val textColor = if (highlight) tokens.colors.accent else tokens.colors.textMuted
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(WbTokens.Radius.glassCapsule))
             .background(bg)
-            .border(
-                width = 1.dp,
-                color = if (highlight) tokens.colors.accent.copy(alpha = 0.45f) else tokens.colors.borderSubtle,
-                shape = RoundedCornerShape(8.dp),
-            )
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 11.dp, vertical = 4.dp),
     ) {
         Text(
             text = version,
@@ -1294,14 +1521,14 @@ private fun UpdateCountBadge(
     val text = if (count > 99) "99+" else count.toString()
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (inverted) tokens.colors.onAccent else tokens.colors.danger)
+            .clip(CircleShape)
+            .background(if (inverted) tokens.colors.heroOnPrimaryCta else tokens.colors.danger)
             .padding(horizontal = 7.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.wbType.tabularSm,
             fontWeight = FontWeight.Bold,
             color = if (inverted) tokens.colors.accent else Color.White,
             maxLines = 1,
@@ -1320,23 +1547,17 @@ private fun RailNavItem(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     val hasAlert = showBadge || badgeCount > 0
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
             .background(
-                if (selected) tokens.colors.accent.copy(alpha = 0.14f) else Color.Transparent,
-            )
-            .then(
-                if (selected) {
-                    Modifier.border(1.dp, tokens.colors.accent.copy(alpha = 0.35f), shape)
-                } else {
-                    Modifier
-                },
+                if (selected) tokens.colors.surfaceContainerHigh else Color.Transparent,
             )
             .clickable(
                 interactionSource = interaction,
@@ -1350,9 +1571,9 @@ private fun RailNavItem(
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .clip(RoundedCornerShape(11.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(
-                    if (selected) tokens.colors.accent else tokens.colors.surfaceCard,
+                    if (selected) tokens.colors.accent else tokens.colors.surfaceContainerLow,
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -1390,7 +1611,7 @@ private fun RailNavItem(
             showBadge -> Box(
                 modifier = Modifier
                     .size(8.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(CircleShape)
                     .background(tokens.colors.accent),
             )
         }
@@ -1407,36 +1628,34 @@ private fun CompactCategoryChip(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     Row(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(if (selected) tokens.colors.accent else tokens.colors.surfaceCard)
-            .then(
-                if (selected) Modifier else Modifier.border(1.dp, tokens.colors.borderSubtle, shape),
-            )
+            .background(if (selected) tokens.colors.heroPrimaryCta else tokens.colors.surfaceContainerHigh)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(
             imageVector = section.icon,
             contentDescription = null,
-            tint = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary,
+            tint = if (selected) tokens.colors.heroOnPrimaryCta else tokens.colors.textSecondary,
             modifier = Modifier.size(16.dp),
         )
         Text(
             text = stringResource(section.titleRes),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary,
+            color = if (selected) tokens.colors.heroOnPrimaryCta else tokens.colors.textSecondary,
             maxLines = 1,
         )
         when {
@@ -1444,7 +1663,7 @@ private fun CompactCategoryChip(
             showBadge && !selected -> Box(
                 modifier = Modifier
                     .size(6.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(CircleShape)
                     .background(tokens.colors.accent),
             )
         }
@@ -1464,9 +1683,8 @@ private fun SectionHeroHeader(section: SettingsSection) {
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(tokens.colors.accent.copy(alpha = 0.16f))
-                .border(1.dp, tokens.colors.accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp)),
+                .clip(CircleShape)
+                .background(tokens.colors.accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -1503,13 +1721,12 @@ private fun SettingsSectionCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.sheet)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .background(tokens.colors.surfaceContainerLow)
             .padding(18.dp),
     ) {
         Row(
@@ -1520,8 +1737,8 @@ private fun SettingsSectionCard(
             Box(
                 modifier = Modifier
                     .size(30.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(tokens.colors.surfaceElevated),
+                    .clip(CircleShape)
+                    .background(tokens.colors.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1541,9 +1758,9 @@ private fun SettingsSectionCard(
             if (trailingBadge != null) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(tokens.colors.surfaceElevated)
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                        .clip(RoundedCornerShape(WbTokens.Radius.glassCapsule))
+                        .background(tokens.colors.surfaceContainerHigh)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
                 ) {
                     Text(
                         text = trailingBadge,
@@ -1570,13 +1787,12 @@ private fun SettingsSectionCard(
 @Composable
 private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.sheet)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape),
+            .background(tokens.colors.surfaceContainerLow),
         content = content,
     )
 }
@@ -1584,7 +1800,7 @@ private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun InsetDivider() {
     HorizontalDivider(
-        thickness = 1.dp,
+        thickness = 0.5.dp,
         color = MaterialTheme.wb.colors.borderSubtle,
         modifier = Modifier.padding(start = 60.dp, end = 16.dp),
     )
@@ -1772,9 +1988,9 @@ private fun SettingsPillButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(10.dp)
-    val fill = if (primary) tokens.colors.accent else tokens.colors.surfaceElevated
-    val contentColor = if (primary) tokens.colors.onAccent else tokens.colors.textPrimary
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
+    val fill = if (primary) tokens.colors.heroPrimaryCta else tokens.colors.surfaceContainerHigh
+    val contentColor = if (primary) tokens.colors.heroOnPrimaryCta else tokens.colors.textPrimary
 
     Row(
         modifier = modifier
@@ -2153,7 +2369,7 @@ private fun AboutHeroCard(
     onDismiss: () -> Unit,
 ) {
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.sheet)
 
     Column(
         modifier = Modifier
@@ -2163,11 +2379,10 @@ private fun AboutHeroCard(
                 Brush.horizontalGradient(
                     colors = listOf(
                         tokens.colors.accent.copy(alpha = 0.20f),
-                        tokens.colors.surfaceCard,
+                        tokens.colors.surfaceContainerHigh,
                     ),
                 ),
             )
-            .border(1.dp, tokens.colors.accent.copy(alpha = 0.28f), shape)
             .padding(20.dp),
     ) {
         Row(
@@ -2360,12 +2575,9 @@ private fun ChangelogList(entries: List<ReleaseNote>) {
                 }
 
                 entry.notes.takeIf { it.isNotBlank() }?.let { notes ->
-                    Text(
-                        text = notes,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.colors.textSecondary,
-                        maxLines = CHANGELOG_LINES_PER_ENTRY,
-                        overflow = TextOverflow.Ellipsis,
+                    WbMarkdownText(
+                        markdown = notes,
+                        textColor = tokens.colors.textSecondary,
                     )
                 }
             }
@@ -2399,8 +2611,7 @@ private fun InstalledExtensionSettingsRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(tokens.colors.surface)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .background(tokens.colors.surfaceContainerHigh)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2560,8 +2771,7 @@ private fun RepoRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(tokens.colors.surface)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .background(tokens.colors.surfaceContainerHigh)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2692,7 +2902,6 @@ private fun String.looksLikeHttpUrl(): Boolean {
     return host.isNotBlank() && host.contains('.')
 }
 
-private const val CHANGELOG_LINES_PER_ENTRY = 6
 private const val UPDATE_FOCUS_ATTEMPTS = 12
 private const val UPDATE_FOCUS_RETRY_MS = 60L
 private val TWO_PANE_BREAKPOINT = 600.dp

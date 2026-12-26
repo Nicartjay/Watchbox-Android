@@ -66,7 +66,7 @@ internal fun navigationUpdateCount(
     updates: ExtensionUpdateCounts,
     separateShortReels: Boolean = true,
 ): Int = when (tab) {
-    AppTab.BROWSE -> updates.forCollection(tab.extensionCollection(separateShortReels))
+    AppTab.BROWSE -> if (separateShortReels) updates.standard else 0
     AppTab.SHORT_REELS -> updates.shortReels
     else -> 0
 }

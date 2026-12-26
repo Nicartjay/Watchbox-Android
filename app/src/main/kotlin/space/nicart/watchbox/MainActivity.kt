@@ -22,7 +22,9 @@ import space.nicart.watchbox.ui.AppRoot
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        installSplashScreen().setOnExitAnimationListener { splashView ->
+            splashView.remove()
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 

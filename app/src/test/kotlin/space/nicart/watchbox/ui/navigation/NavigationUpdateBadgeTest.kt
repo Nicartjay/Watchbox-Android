@@ -8,16 +8,16 @@ import space.nicart.watchbox.extension.ExtensionUpdateCounts
 class NavigationUpdateBadgeTest {
 
     @Test
-    fun `phone Browse includes both update categories without a separate shorts tab`() {
+    fun `phone Browse hides update badge because Home puzzle icon displays it`() {
         assertEquals(
-            5,
+            0,
             navigationUpdateCount(
                 AppTab.BROWSE, ExtensionUpdateCounts(standard = 3, shortReels = 2),
                 separateShortReels = false,
             ),
         )
         assertEquals(
-            1,
+            0,
             navigationUpdateCount(
                 AppTab.BROWSE, ExtensionUpdateCounts(shortReels = 1),
                 separateShortReels = false,

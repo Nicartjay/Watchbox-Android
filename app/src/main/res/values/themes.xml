@@ -9,7 +9,8 @@
 
     <style name="Theme.WatchBox.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/wb_background</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_transparent</item>
+        <item name="windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
         <item name="postSplashScreenTheme">@style/Theme.WatchBox</item>
     </style>
 </resources>

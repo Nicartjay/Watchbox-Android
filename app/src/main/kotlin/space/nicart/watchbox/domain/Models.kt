@@ -1,6 +1,7 @@
 package space.nicart.watchbox.domain
 
 import space.nicart.watchbox.data.remote.TmdbExtras
+import space.nicart.watchbox.data.remote.TmdbSearchPerson
 
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.model.SAnime
@@ -89,7 +90,11 @@ data class AnimeCard(
      * and a cropped backdrop still beats an empty hero.
      */
     val portraitHeroImage: String?
-        get() = heroPosterUrl ?: backdropUrl ?: tmdbPosterUrl ?: posterUrl
+        get() = upgradeTmdbImageUrl(heroPosterUrl)
+            ?: upgradeTmdbImageUrl(tmdbPosterUrl)
+            ?: upgradeTmdbImageUrl(heroBackdropUrl)
+            ?: upgradeTmdbImageUrl(backdropUrl)
+            ?: upgradeTmdbImageUrl(posterUrl)
 
     /**
      * Background for a full-bleed hero: the highest resolution available.
@@ -116,6 +121,20 @@ data class AnimeCard(
     val ratingPercent: Int? get() = (rating * 10).toInt().takeIf { it > 0 }
 }
 
+private val TMDB_SIZED_IMAGE_REGEX = Regex(
+    """(https?://image\.tmdb\.org/t/p/)(?:w\d+|h\d+)/""",
+    RegexOption.IGNORE_CASE,
+)
+
+/**
+ * Upgrades any TMDB resized image URL (`/w185/`, `/w342/`, `/w500/`, `/w780/`, `/w1280/`, etc.)
+ * to `/original/` full HD resolution while leaving non-TMDB URLs untouched.
+ */
+internal fun upgradeTmdbImageUrl(url: String?): String? {
+    val clean = url?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    return TMDB_SIZED_IMAGE_REGEX.replace(clean, "$1original/")
+}
+
 /**
  * A studio credited on a title.
  *
@@ -125,6 +144,7 @@ data class AnimeCard(
 data class Studio(
     val name: String,
     val logoUrl: String?,
+    val id: Int = 0,
 )
 
 /** One horizontal rail on the home screen, backed by a single source. */
@@ -150,6 +170,29 @@ data class HomeFeed(
     val featured: List<AnimeCard> = emptyList(),
 )
 
+/** Combined Movies, TV Shows, and People results for TMDB-exclusive search. */
+data class TmdbSearchBundle(
+    val movies: List<AnimeCard> = emptyList(),
+    val tv: List<AnimeCard> = emptyList(),
+    val people: List<TmdbSearchPerson> = emptyList(),
+) {
+    val allTitles: List<AnimeCard>
+        get() = buildList(movies.size + tv.size) {
+            val max = maxOf(movies.size, tv.size)
+            for (i in 0 until max) {
+                if (i < movies.size) add(movies[i])
+                if (i < tv.size) add(tv[i])
+            }
+        }
+    val isEmpty: Boolean get() = movies.isEmpty() && tv.isEmpty() && people.isEmpty()
+}
+
+/** Resolved TMDB logo and backdrop artwork for the My Space Continue Watching banner. */
+data class ContinueBannerArtwork(
+    val logoUrl: String? = null,
+    val backdropUrl: String? = null,
+)
+
 /** Fully-resolved detail for one title. */
 data class AnimeDetail(
     val sourceId: Long,
@@ -158,12 +201,17 @@ data class AnimeDetail(
     val title: String,
     val posterUrl: String?,
     val backdropUrl: String? = null,
+    /** Full-resolution (`original`) portrait poster for the phone full-screen hero. */
+    val heroPosterUrl: String? = null,
+    /** Full-resolution (`original`) landscape backdrop for wide/TV heroes. */
+    val heroBackdropUrl: String? = null,
     val logoUrl: String? = null,
     val tmdbId: Int? = null,
     /** IMDb id, when TMDB matched one. Used to look up subtitles online. */
     val imdbId: String? = null,
     val year: String? = null,
     val rating: Double = 0.0,
+    val ratingCount: Int = 0,
     val description: String,
     val author: String?,
     val artist: String?,
@@ -213,6 +261,20 @@ data class AnimeDetail(
 
     /** Hero background: TMDB backdrop when available, else the source poster. */
     val heroImage: String? get() = backdropUrl ?: posterUrl
+
+    /** Full-resolution portrait hero artwork for phones (upgrades any TMDB size to `original`). */
+    val portraitHeroImage: String?
+        get() = upgradeTmdbImageUrl(heroPosterUrl)
+            ?: upgradeTmdbImageUrl(posterUrl)
+            ?: upgradeTmdbImageUrl(heroBackdropUrl)
+            ?: upgradeTmdbImageUrl(backdropUrl)
+
+    /** Full-resolution landscape hero artwork for tablets/TV (upgrades any TMDB size to `original`). */
+    val fullBleedHeroImage: String?
+        get() = upgradeTmdbImageUrl(heroBackdropUrl)
+            ?: upgradeTmdbImageUrl(backdropUrl)
+            ?: upgradeTmdbImageUrl(heroPosterUrl)
+            ?: upgradeTmdbImageUrl(posterUrl)
 
     val metaLine: String
         get() = listOfNotNull(
@@ -309,8 +371,34 @@ data class EpisodeEntry(
     fun numberLabelOrIndex(index: Int): String =
         numberLabel?.takeIf { number.isFinite() } ?: (index + 1).toString()
 
+    /**
+     * True when the episode has not aired yet based on TMDB `airDate` (`YYYY-MM-DD`), a future
+     * source `dateUpload` timestamp, or an explicit `"Airs ..."` / `"Releases ..."` schedule tag
+     * in the source title.
+     */
+    fun isNotYetAired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val iso = airDate?.trim()?.take(10)
+        if (!iso.isNullOrEmpty() && ISO_DATE_REGEX.matches(iso)) {
+            val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+            val todayIso = String.format(
+                java.util.Locale.US,
+                "%04d-%02d-%02d",
+                cal.get(java.util.Calendar.YEAR),
+                cal.get(java.util.Calendar.MONTH) + 1,
+                cal.get(java.util.Calendar.DAY_OF_MONTH),
+            )
+            return iso > todayIso
+        }
+        if (dateUpload > 0L) {
+            return dateUpload > nowMs
+        }
+        return UPCOMING_TITLE_MARKER.containsMatchIn(name)
+    }
+
     private companion object {
         val GENERIC_NAME = Regex("""(?i)^(episode|ep\.?|cap[íi]tulo)?\s*\d+(\.\d+)?$""")
+        val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+        val UPCOMING_TITLE_MARKER = Regex("""(?i)(?:^|[·•|\-–—\s])(?:airs|releases)\s+\S+""")
     }
 }
 

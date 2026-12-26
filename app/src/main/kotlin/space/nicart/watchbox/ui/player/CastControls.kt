@@ -1,5 +1,11 @@
 package space.nicart.watchbox.ui.player
 
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.LiquidGlassSurface
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -79,27 +85,21 @@ fun CastButton(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(12.dp)
+    val buttonSize = maxOf(size + 18.dp, 48.dp)
 
-    Box(
+    LiquidGlassSurface(
+        shape = CircleShape,
+        variant = if (isCasting) GlassVariant.Regular else GlassVariant.Clear,
+        tintColor = if (isCasting) tokens.colors.accent.copy(alpha = 0.24f) else null,
         modifier = Modifier
-            .size(size + 18.dp)
-            .adaptiveFocus(interaction, shape, scale = false)
-            .clip(shape)
-            .background(
-                if (isCasting) tokens.colors.accent.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.52f),
-            )
-            .border(
-                width = 1.dp,
-                color = if (isCasting) tokens.colors.accent.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.16f),
-                shape = shape,
-            )
+            .size(buttonSize)
+            .adaptiveFocus(interaction, CircleShape, scale = true)
+            .cinemaPressScale(interaction)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             ),
-        contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = if (isCasting) Icons.Filled.CastConnected else Icons.Filled.Cast,
@@ -158,54 +158,58 @@ fun CastPanel(
         exit = androidx.compose.animation.slideOutHorizontally(tween(200)) { it },
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-            val drawerShape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
-            Column(
+            val drawerShape = RoundedCornerShape(WbTokens.Radius.sheet)
+            LiquidGlassSurface(
+                shape = drawerShape,
+                variant = GlassVariant.Regular,
+                contentAlignment = Alignment.TopStart,
                 modifier = Modifier
+                    .padding(top = 12.dp, bottom = 12.dp, end = 12.dp)
                     .widthIn(max = 400.dp)
                     .fillMaxWidth(0.88f)
-                    .fillMaxHeight()
-                    .clip(drawerShape)
-                    .background(tokens.colors.surfaceElevated)
-                    .border(1.dp, tokens.colors.borderSubtle, drawerShape)
-                    .padding(22.dp),
+                    .fillMaxHeight(),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(22.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.cast_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = tokens.colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(tokens.colors.surfaceCard)
-                            .clickable(onClick = onRescan),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (state.isDiscovering) {
-                            CircularProgressIndicator(
-                                color = tokens.colors.accent,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = stringResource(R.string.cast_rescan),
-                                tint = tokens.colors.textSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
+                        Text(
+                            text = stringResource(R.string.cast_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = tokens.colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        LiquidGlassSurface(
+                            shape = CircleShape,
+                            variant = GlassVariant.Clear,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clickable(onClick = onRescan),
+                        ) {
+                            if (state.isDiscovering) {
+                                CircularProgressIndicator(
+                                    color = tokens.colors.accent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = stringResource(R.string.cast_rescan),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
-                }
 
                 Spacer(Modifier.height(16.dp))
 
@@ -347,6 +351,7 @@ fun CastPanel(
                 }
             }
         }
+        }
     }
 }
 
@@ -365,11 +370,11 @@ private fun CastRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) tokens.colors.accent else tokens.colors.surfaceCard)
+            .background(if (selected) tokens.colors.accent else Color.White.copy(alpha = 0.06f))
             // Disabled while a connection is in flight. Selecting a second device mid-handshake
             // starts a competing session, and the two then race to load.
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -426,14 +431,14 @@ private fun CastToggleRow(
             // Before clip, as adaptiveFocus draws its outline outside the row's bounds.
             .adaptiveFocus(interaction, RoundedCornerShape(12.dp), scale = false)
             .clip(RoundedCornerShape(12.dp))
-            .background(tokens.colors.surfaceCard)
+            .background(Color.White.copy(alpha = 0.06f))
             // The whole row toggles, not just the switch: on a television the switch itself is
             // far too small a target for a D-pad, and this is the only focusable element here.
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
             ) { onCheckedChange(!checked) }
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

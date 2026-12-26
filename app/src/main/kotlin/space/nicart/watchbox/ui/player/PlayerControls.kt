@@ -1,5 +1,14 @@
 package space.nicart.watchbox.ui.player
 
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.LiquidGlassSurface
+import space.nicart.watchbox.core.ui.ScrollEdge
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+import space.nicart.watchbox.core.ui.liquidGlass
+import space.nicart.watchbox.core.ui.scrollEdgeScrim
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -12,15 +21,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +39,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -142,6 +149,7 @@ fun PlayerControlsOverlay(
     onBack: () -> Unit,
     onToggleLock: () -> Unit,
     onCycleAspect: () -> Unit,
+    onToggleNormalizeAudio: () -> Unit = {},
     onOpenPanel: (PlayerPanel) -> Unit,
     isCasting: Boolean = false,
     castDeviceName: String? = null,
@@ -199,8 +207,7 @@ fun PlayerControlsOverlay(
                 onOpenCast = onOpenCast,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = metrics.verticalPadding * 0.6f),
+                    .padding(top = 12.dp),
             )
 
             if (!hideTransport) {
@@ -231,6 +238,7 @@ fun PlayerControlsOverlay(
                 downloadPercent = downloadPercent,
                 downloadFraction = downloadFraction,
                 onCycleAspect = onCycleAspect,
+                onToggleNormalizeAudio = onToggleNormalizeAudio,
                 onOpenPanel = onOpenPanel,
                 audioTrackCount = audioTrackCount,
                 modifier = Modifier
@@ -387,21 +395,20 @@ private fun HeaderIconButton(
 ) {
     if (!enabled) return
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(12.dp)
+    val buttonSize = maxOf(size + 18.dp, 48.dp)
 
-    Box(
+    LiquidGlassSurface(
+        shape = CircleShape,
+        variant = GlassVariant.Clear,
         modifier = Modifier
-            .size(size + 18.dp)
-            .adaptiveFocus(interaction, shape, scale = false)
-            .clip(shape)
-            .background(Color.Black.copy(alpha = 0.52f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+            .size(buttonSize)
+            .adaptiveFocus(interaction, CircleShape, scale = true)
+            .cinemaPressScale(interaction)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             ),
-        contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
@@ -426,10 +433,8 @@ private fun CenterControls(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
-    val playTileSize = metrics.playIconSize + 30.dp
-    val sideTileSize = metrics.sideIconSize + 24.dp
-    val playShape = RoundedCornerShape(18.dp)
-    val sideShape = RoundedCornerShape(14.dp)
+    val playTileSize = maxOf(metrics.playIconSize + 32.dp, 64.dp)
+    val sideTileSize = maxOf(metrics.sideIconSize + 24.dp, 48.dp)
 
     Row(
         modifier = modifier,
@@ -442,18 +447,17 @@ private fun CenterControls(
         val nextInteraction = rememberFocusInteraction()
 
         if (canSeek) {
-            Box(
+            LiquidGlassSurface(
+                shape = CircleShape,
+                variant = GlassVariant.Clear,
                 modifier = Modifier
                     .size(sideTileSize)
-                    .adaptiveFocus(backInteraction, sideShape)
-                    .clip(sideShape)
-                    .background(Color.Black.copy(alpha = 0.52f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), sideShape)
+                    .adaptiveFocus(backInteraction, CircleShape)
+                    .cinemaPressScale(backInteraction)
                     .clickable(
                         interactionSource = backInteraction,
                         indication = LocalIndication.current,
                     ) { onSeekBy(-10_000L) },
-                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Replay10,
@@ -464,16 +468,16 @@ private fun CenterControls(
             }
         }
 
-        // Primary accent Play / Pause cinema tile
+        // Primary warm-peach Cinevia Play / Pause focal disk
         Box(
             modifier = Modifier
                 .size(playTileSize)
                 .then(playFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
                 .onFocusChanged { onPlayFocusChanged(it.isFocused) }
-                .adaptiveFocus(playInteraction, playShape, borderColor = Color.White)
-                .clip(playShape)
-                .background(tokens.colors.accent.copy(alpha = 0.94f))
-                .border(1.dp, Color.White.copy(alpha = 0.24f), playShape)
+                .adaptiveFocus(playInteraction, CircleShape, borderColor = Color.White)
+                .cinemaPressScale(playInteraction)
+                .clip(CircleShape)
+                .background(tokens.colors.accent)
                 .clickable(
                     interactionSource = playInteraction,
                     indication = LocalIndication.current,
@@ -499,18 +503,17 @@ private fun CenterControls(
         }
 
         if (canSeek) {
-            Box(
+            LiquidGlassSurface(
+                shape = CircleShape,
+                variant = GlassVariant.Clear,
                 modifier = Modifier
                     .size(sideTileSize)
-                    .adaptiveFocus(forwardInteraction, sideShape)
-                    .clip(sideShape)
-                    .background(Color.Black.copy(alpha = 0.52f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), sideShape)
+                    .adaptiveFocus(forwardInteraction, CircleShape)
+                    .cinemaPressScale(forwardInteraction)
                     .clickable(
                         interactionSource = forwardInteraction,
                         indication = LocalIndication.current,
                     ) { onSeekBy(10_000L) },
-                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Forward10,
@@ -522,19 +525,18 @@ private fun CenterControls(
         }
 
         if (onNextEpisode != null) {
-            Box(
+            LiquidGlassSurface(
+                shape = CircleShape,
+                variant = GlassVariant.Clear,
                 modifier = Modifier
                     .size(sideTileSize)
-                    .adaptiveFocus(nextInteraction, sideShape)
-                    .clip(sideShape)
-                    .background(Color.Black.copy(alpha = 0.52f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), sideShape)
+                    .adaptiveFocus(nextInteraction, CircleShape)
+                    .cinemaPressScale(nextInteraction)
                     .clickable(
                         interactionSource = nextInteraction,
                         indication = LocalIndication.current,
                         onClick = onNextEpisode,
                     ),
-                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
@@ -559,6 +561,7 @@ private fun ProgressControls(
     downloadPercent: Int? = null,
     downloadFraction: Float? = null,
     onCycleAspect: () -> Unit,
+    onToggleNormalizeAudio: () -> Unit = {},
     onOpenPanel: (PlayerPanel) -> Unit,
     audioTrackCount: Int = 0,
     modifier: Modifier = Modifier,
@@ -693,21 +696,20 @@ private fun ProgressControls(
 
         Spacer(Modifier.height(10.dp))
 
-        // Floating soft-rounded bottom action dock
+        // Floating Apple TV Liquid Glass capsule dock
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
         ) {
-            val dockShape = RoundedCornerShape(14.dp)
-            Surface(
-                color = Color.Black.copy(alpha = 0.64f),
+            val dockShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
+            LiquidGlassSurface(
                 shape = dockShape,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                variant = GlassVariant.Regular,
             ) {
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 5.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -721,6 +723,12 @@ private fun ProgressControls(
                         label = "${state.speed.formatSpeed()}x",
                         onClick = { onOpenPanel(PlayerPanel.SPEED) },
                         accented = state.speed != 1f,
+                    )
+                    ActionTile(
+                        icon = Icons.Rounded.GraphicEq,
+                        label = stringResource(R.string.player_normalize_audio),
+                        onClick = onToggleNormalizeAudio,
+                        accented = state.normalizeAudio,
                     )
 
                     val facets = state.selectedStream?.facets
@@ -791,27 +799,17 @@ private fun TimeBadge(
     accent: Boolean = false,
 ) {
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(7.dp)
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(
-                if (accent) tokens.colors.accent.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.50f),
-            )
-            .border(
-                width = 1.dp,
-                color = if (accent) tokens.colors.accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.14f),
-                shape = shape,
-            )
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.wbType.labelSm,
-            fontWeight = if (emphasize || accent) FontWeight.Bold else FontWeight.Medium,
-            color = if (accent) tokens.colors.accent else Color.White,
-        )
-    }
+    Text(
+        text = text,
+        style = MaterialTheme.wbType.tabularSm,
+        fontWeight = if (emphasize || accent) FontWeight.Bold else FontWeight.Medium,
+        color = when {
+            accent -> tokens.colors.accent
+            emphasize -> Color.White
+            else -> Color.White.copy(alpha = 0.78f)
+        },
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -826,7 +824,7 @@ private fun ActionTile(
     val tokens = MaterialTheme.wb
     val type = MaterialTheme.wbType
     val interaction = rememberFocusInteraction()
-    val tileShape = RoundedCornerShape(10.dp)
+    val tileShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     val tint = when {
         highlighted -> tokens.colors.warning
@@ -837,11 +835,12 @@ private fun ActionTile(
     Row(
         modifier = Modifier
             .adaptiveFocus(interaction, tileShape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(tileShape)
             .background(
                 when {
-                    highlighted -> tokens.colors.warning.copy(alpha = 0.14f)
-                    accented -> tokens.colors.accent.copy(alpha = 0.14f)
+                    highlighted -> tokens.colors.warning.copy(alpha = 0.16f)
+                    accented -> tokens.colors.accent.copy(alpha = 0.16f)
                     else -> Color.Transparent
                 },
             )
@@ -850,7 +849,7 @@ private fun ActionTile(
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 11.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -907,35 +906,32 @@ fun LockedPlayerOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
+            LiquidGlassSurface(
+                shape = CircleShape,
+                variant = GlassVariant.Prominent,
                 modifier = Modifier
                     .size(72.dp)
-                    .clip(tileShape)
-                    .background(Color.Black.copy(alpha = 0.62f))
-                    .border(1.dp, tokens.colors.accent.copy(alpha = 0.45f), tileShape)
                     .clickable(onClick = onUnlock),
-                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Filled.Lock,
                     contentDescription = "Unlock",
-                    tint = tokens.colors.accent,
+                    tint = Color.White,
                     modifier = Modifier.size(30.dp),
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(badgeShape)
-                    .background(Color.Black.copy(alpha = 0.56f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), badgeShape)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            val badgeShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
+            LiquidGlassSurface(
+                shape = badgeShape,
+                variant = GlassVariant.Clear,
             ) {
                 Text(
                     text = stringResource(R.string.player_locked),
                     style = type.bodySm,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
         }

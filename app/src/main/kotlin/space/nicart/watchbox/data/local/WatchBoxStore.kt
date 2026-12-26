@@ -19,6 +19,7 @@ import kotlinx.serialization.json.Json
 import space.nicart.watchbox.core.ui.AppTheme
 import space.nicart.watchbox.core.ui.CustomThemePalette
 import space.nicart.watchbox.data.remote.SubtitleProvider
+import space.nicart.watchbox.ui.navigation.NavBarStyle
 import space.nicart.watchbox.ui.player.SubtitleBackground
 import space.nicart.watchbox.ui.player.SubtitleEdgeWidth
 import space.nicart.watchbox.ui.player.SubtitleSize
@@ -48,10 +49,12 @@ class WatchBoxStore(context: Context) {
             AppSettings(
                 repos = readRepos(prefs),
                 theme = AppTheme.fromName(prefs[Keys.THEME]),
+                navBarStyle = NavBarStyle.fromName(prefs[Keys.NAV_BAR_STYLE]),
                 customPalettes = decodeList<CustomThemePalette>(prefs[Keys.CUSTOM_PALETTES]),
                 activeCustomPaletteId = prefs[Keys.ACTIVE_CUSTOM_PALETTE_ID],
                 autoPlayNext = prefs[Keys.AUTO_NEXT] ?: true,
                 backgroundPlayback = prefs[Keys.BACKGROUND_PLAY] ?: false,
+                normalizeAudio = prefs[Keys.NORMALIZE_AUDIO] ?: false,
                 preferredQuality = prefs[Keys.QUALITY] ?: "1080",
                 autoplayTrailers = prefs[Keys.AUTOPLAY_TRAILERS] ?: true,
                 trailerMuteButton = prefs[Keys.TRAILER_MUTE_BUTTON] ?: false,
@@ -63,6 +66,10 @@ class WatchBoxStore(context: Context) {
                     .coerceIn(DOWNLOAD_CONCURRENCY_MIN, DOWNLOAD_CONCURRENCY_MAX),
                 nsfwSourcesEnabled = prefs[Keys.NSFW] ?: false,
                 autoCheckUpdates = prefs[Keys.AUTO_UPDATE_CHECK] ?: true,
+                autoUpdateExtensions = prefs[Keys.AUTO_UPDATE_EXTENSIONS] ?: true,
+                tmdbExclusiveHome = prefs[Keys.TMDB_EXCLUSIVE_HOME] ?: false,
+                mdblistApiKey = prefs[Keys.MDBLIST_API_KEY].orEmpty(),
+                streamingAvailabilityApiKey = prefs[Keys.STREAMING_AVAILABILITY_API_KEY].orEmpty(),
                 lastUpdateCheck = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L,
                 skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE],
                 subtitleSize = enumOrDefault(prefs[Keys.SUB_SIZE], SubtitleSize.MEDIUM),
@@ -182,6 +189,10 @@ class WatchBoxStore(context: Context) {
 
     suspend fun setTheme(theme: AppTheme) = store.edit { it[Keys.THEME] = theme.name }
 
+    suspend fun setNavBarStyle(style: NavBarStyle) = store.edit {
+        it[Keys.NAV_BAR_STYLE] = style.name
+    }
+
     /** Activates a saved custom palette by [paletteId]. */
     suspend fun selectCustomPalette(paletteId: String) = store.edit { prefs ->
         prefs[Keys.THEME] = AppTheme.CUSTOM.name
@@ -222,6 +233,10 @@ class WatchBoxStore(context: Context) {
     suspend fun setBackgroundPlayback(enabled: Boolean) = store.edit {
         it[Keys.BACKGROUND_PLAY] = enabled
     }
+
+    suspend fun setNormalizeAudio(enabled: Boolean) = store.edit {
+        it[Keys.NORMALIZE_AUDIO] = enabled
+    }
     suspend fun setPreferredQuality(quality: String) = store.edit { it[Keys.QUALITY] = quality }
     suspend fun setAutoplayTrailers(enabled: Boolean) = store.edit {
         it[Keys.AUTOPLAY_TRAILERS] = enabled
@@ -233,6 +248,22 @@ class WatchBoxStore(context: Context) {
 
     suspend fun setAutoCheckUpdates(enabled: Boolean) = store.edit {
         it[Keys.AUTO_UPDATE_CHECK] = enabled
+    }
+
+    suspend fun setAutoUpdateExtensions(enabled: Boolean) = store.edit {
+        it[Keys.AUTO_UPDATE_EXTENSIONS] = enabled
+    }
+
+    suspend fun setTmdbExclusiveHome(enabled: Boolean) = store.edit {
+        it[Keys.TMDB_EXCLUSIVE_HOME] = enabled
+    }
+
+    suspend fun setMdblistApiKey(key: String) = store.edit {
+        it[Keys.MDBLIST_API_KEY] = key.trim()
+    }
+
+    suspend fun setStreamingAvailabilityApiKey(key: String) = store.edit {
+        it[Keys.STREAMING_AVAILABILITY_API_KEY] = key.trim()
     }
 
     /** Throttles the automatic check; see [AppSettings.shouldAutoCheck]. */
@@ -558,6 +589,7 @@ class WatchBoxStore(context: Context) {
         val THEME = stringPreferencesKey("theme")
         val AUTO_NEXT = booleanPreferencesKey("auto_play_next")
         val BACKGROUND_PLAY = booleanPreferencesKey("background_playback")
+        val NORMALIZE_AUDIO = booleanPreferencesKey("normalize_audio")
         val AUTOPLAY_TRAILERS = booleanPreferencesKey("autoplay_trailers")
         val TRAILER_MUTE_BUTTON = booleanPreferencesKey("trailer_mute_button")
         val QUALITY = stringPreferencesKey("preferred_quality")
@@ -596,12 +628,32 @@ class WatchBoxStore(context: Context) {
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         val CUSTOM_PALETTES = stringPreferencesKey("custom_theme_palettes")
         val ACTIVE_CUSTOM_PALETTE_ID = stringPreferencesKey("active_custom_palette_id")
+        val NAV_BAR_STYLE = stringPreferencesKey("nav_bar_style")
+        val AUTO_UPDATE_EXTENSIONS = booleanPreferencesKey("auto_update_extensions")
+        val TMDB_EXCLUSIVE_HOME = booleanPreferencesKey("tmdb_exclusive_home")
+        val MDBLIST_API_KEY = stringPreferencesKey("mdblist_api_key")
+        val STREAMING_AVAILABILITY_API_KEY = stringPreferencesKey("streaming_availability_api_key")
     }
 }
 
 data class AppSettings(
     val repos: List<ExtensionRepo> = ExtensionRepo.DEFAULT,
     val theme: AppTheme = AppTheme.Default,
+    val navBarStyle: NavBarStyle = NavBarStyle.Default,
+    val autoUpdateExtensions: Boolean = true,
+    /**
+     * Use the WatchBox Desktop-style TMDB exclusive homepage when the Rentaro extension is
+     * installed. Off by default.
+     */
+    val tmdbExclusiveHome: Boolean = false,
+    /** Free MDBList API key powering curated & personal shelves in Explore → Lists. */
+    val mdblistApiKey: String = "",
+    /**
+     * Optional Movie of the Night Streaming Availability API key (developers.movieofthenight.com).
+     * When provided, powers official Top 10 per provider, regional charts, and streaming catalogs
+     * on the homepage with automatic fallback to TMDB when empty or unavailable.
+     */
+    val streamingAvailabilityApiKey: String = "",
     val customPalettes: List<CustomThemePalette> = emptyList(),
     val activeCustomPaletteId: String? = null,
     val autoPlayNext: Boolean = true,
@@ -616,6 +668,7 @@ data class AppSettings(
      * is stated in the setting's description rather than left to be discovered.
      */
     val backgroundPlayback: Boolean = false,
+    val normalizeAudio: Boolean = false,
     val preferredQuality: String = "1080",
     /**
      * Plays a muted trailer in the detail page's hero after a short delay.

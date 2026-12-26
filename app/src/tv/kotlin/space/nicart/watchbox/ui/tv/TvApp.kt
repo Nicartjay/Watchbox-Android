@@ -18,25 +18,42 @@ import androidx.compose.runtime.rememberCoroutineScope
 import space.nicart.watchbox.AppContainer
 import space.nicart.watchbox.data.local.AppSettings
 import space.nicart.watchbox.data.local.WatchHistoryEntry
+import space.nicart.watchbox.data.local.WatchlistEntry
 import space.nicart.watchbox.domain.AnimeCard
 import space.nicart.watchbox.extension.SourceCollection
+import space.nicart.watchbox.extension.findRentaroSource
 import space.nicart.watchbox.ui.detail.DetailScreen
 import space.nicart.watchbox.ui.detail.DetailViewModel
 import space.nicart.watchbox.ui.extensions.ExtensionsScreen
 import space.nicart.watchbox.ui.extensions.ExtensionsViewModel
+import space.nicart.watchbox.ui.home.CountryTrendingScreen
+import space.nicart.watchbox.ui.home.CountryTrendingViewModel
+import space.nicart.watchbox.ui.home.TmdbHomeScreen
+import space.nicart.watchbox.ui.home.TmdbHomeViewModel
+import space.nicart.watchbox.ui.library.HistoryScreen
 import space.nicart.watchbox.ui.library.LibraryScreen
 import space.nicart.watchbox.ui.library.LibraryViewModel
 import space.nicart.watchbox.ui.navigation.AppTab
 import space.nicart.watchbox.ui.navigation.extensionCollection
 import space.nicart.watchbox.ui.navigation.Routes
+import space.nicart.watchbox.ui.navigation.rememberWbNavBarScrollState
+import space.nicart.watchbox.ui.person.PersonDetailScreen
+import space.nicart.watchbox.ui.person.PersonDetailViewModel
+import space.nicart.watchbox.ui.studio.StudioDetailScreen
+import space.nicart.watchbox.ui.studio.StudioDetailViewModel
 import space.nicart.watchbox.ui.player.PlayerScreen
 import space.nicart.watchbox.ui.player.PlayerViewModel
 import space.nicart.watchbox.ui.player.subtitleStyle
+import space.nicart.watchbox.ui.search.SearchScreen
 import space.nicart.watchbox.ui.search.SearchViewModel
 import space.nicart.watchbox.ui.settings.SettingsScreen
 import space.nicart.watchbox.ui.settings.SettingsViewModel
 import space.nicart.watchbox.ui.browse.BrowseViewModel
+import space.nicart.watchbox.ui.browse.ShortsExploreScreen
+import space.nicart.watchbox.ui.browse.ShortsExploreViewModel
 import space.nicart.watchbox.ui.browse.SourceListViewModel
+import space.nicart.watchbox.ui.browse.TmdbExploreScreen
+import space.nicart.watchbox.ui.browse.TmdbExploreViewModel
 import androidx.compose.foundation.layout.Box
 import space.nicart.watchbox.ui.update.UpdatePromptDialog
 import space.nicart.watchbox.ui.update.UpdatePromptState
@@ -108,6 +125,7 @@ fun TvApp(container: AppContainer, modifier: Modifier = Modifier) {
                     subtitleRepository = container.subtitleRepository,
                     sourceId = route.sourceId,
                     animeUrl = route.animeUrl,
+                    batchDownloads = container.batchDownloads,
                 ),
             )
             DetailScreen(
@@ -115,6 +133,27 @@ fun TvApp(container: AppContainer, modifier: Modifier = Modifier) {
                 onBack = navController::popBackStack,
                 extensionForSource = container.extensionManager::extensionForSource,
                 onOpenAnime = { navController.openAnime(it) },
+                onOpenPerson = { person ->
+                    navController.navigate(
+                        Routes.Person(
+                            personId = person.id,
+                            name = person.name,
+                            role = person.role,
+                            profileUrl = person.profileUrl.orEmpty(),
+                            sourceId = route.sourceId,
+                        ),
+                    )
+                },
+                onOpenStudio = { studio ->
+                    navController.navigate(
+                        Routes.Studio(
+                            studioId = studio.id,
+                            name = studio.name,
+                            logoUrl = studio.logoUrl.orEmpty(),
+                            sourceId = route.sourceId,
+                        ),
+                    )
+                },
                 onPlay = { episode, resumeMs ->
                     navController.navigate(
                         Routes.Player(
@@ -126,6 +165,99 @@ fun TvApp(container: AppContainer, modifier: Modifier = Modifier) {
                         ),
                     )
                 },
+            )
+        }
+
+        composable<Routes.Person> { entry ->
+            val route = entry.toRoute<Routes.Person>()
+            val viewModel: PersonDetailViewModel = viewModel(
+                key = "person-${route.personId}-${route.name}",
+                factory = PersonDetailViewModel.factory(
+                    repository = container.repository,
+                    personId = route.personId,
+                    name = route.name,
+                    role = route.role,
+                    profileUrl = route.profileUrl,
+                    preferredSourceId = route.sourceId,
+                ),
+            )
+            PersonDetailScreen(
+                viewModel = viewModel,
+                onBack = navController::popBackStack,
+                onOpenAnime = { navController.openAnime(it) },
+                onSearchTitle = { query ->
+                    navController.navigate(Routes.Search(initialQuery = query))
+                },
+            )
+        }
+
+        composable<Routes.Studio> { entry ->
+            val route = entry.toRoute<Routes.Studio>()
+            val viewModel: StudioDetailViewModel = viewModel(
+                key = "tv-studio-${route.studioId}-${route.name}",
+                factory = StudioDetailViewModel.factory(
+                    repository = container.repository,
+                    studioId = route.studioId,
+                    name = route.name,
+                    logoUrl = route.logoUrl,
+                    preferredSourceId = route.sourceId,
+                ),
+            )
+            StudioDetailScreen(
+                viewModel = viewModel,
+                onBack = navController::popBackStack,
+                onOpenAnime = { navController.openAnime(it) },
+                onSearchTitle = { query ->
+                    navController.navigate(Routes.Search(initialQuery = query))
+                },
+            )
+        }
+
+        composable<Routes.CountryTrending> { entry ->
+            val route = entry.toRoute<Routes.CountryTrending>()
+            val viewModel: CountryTrendingViewModel = viewModel(
+                key = "tv-country-trending-${route.sourceId}-${route.initialCountryCode}",
+                factory = CountryTrendingViewModel.factory(
+                    repository = container.repository,
+                    countryResolver = container.countryResolver,
+                    rentaroSourceId = route.sourceId,
+                    rentaroSourceName = route.sourceName,
+                    initialCountryCode = route.initialCountryCode,
+                ),
+            )
+            CountryTrendingScreen(
+                viewModel = viewModel,
+                onBack = navController::popBackStack,
+                onOpenAnime = { navController.openAnime(it) },
+            )
+        }
+
+        composable<Routes.Search> { entry ->
+            val route = entry.toRoute<Routes.Search>()
+            val viewModel: SearchViewModel = viewModel(
+                key = "tv-search-route-${route.initialQuery}",
+                factory = SearchViewModel.factory(
+                    repository = container.repository,
+                    store = container.store,
+                    extensions = container.extensionManager,
+                    initialQuery = route.initialQuery,
+                ),
+            )
+            SearchScreen(
+                viewModel = viewModel,
+                onOpenAnime = { navController.openAnime(it) },
+                onOpenPerson = { person, sourceId ->
+                    navController.navigate(
+                        Routes.Person(
+                            personId = person.id,
+                            name = person.name,
+                            role = person.role,
+                            profileUrl = person.profileUrl.orEmpty(),
+                            sourceId = sourceId,
+                        ),
+                    )
+                },
+                onBack = navController::popBackStack,
             )
         }
 
@@ -277,6 +409,71 @@ private fun TvTabContent(
 
     when (tab) {
         AppTab.HOME -> {
+            val appSettings by container.store.settings
+                .collectAsStateWithLifecycle(initialValue = AppSettings())
+            val installedExtensions by container.extensionManager.installed
+                .collectAsStateWithLifecycle()
+            val rentaroSource = remember(installedExtensions) { findRentaroSource(installedExtensions) }
+
+            if (appSettings.tmdbExclusiveHome && rentaroSource != null) {
+                val tmdbViewModel: TmdbHomeViewModel = viewModel(
+                    key = "tv-tmdb-home-${rentaroSource.sourceId}",
+                    factory = TmdbHomeViewModel.factory(
+                        repository = container.repository,
+                        extensions = container.extensionManager,
+                        store = container.store,
+                        countryResolver = container.countryResolver,
+                        homeCache = container.tmdbHomeCache,
+                        prefetchImages = container.prefetchImages,
+                        preloadImagesWithProgress = container.preloadImagesWithProgress,
+                        rentaroSourceId = rentaroSource.sourceId,
+                        rentaroSourceName = rentaroSource.sourceName,
+                        collection = SourceCollection.STANDARD,
+                    ),
+                )
+                val navScrollState = rememberWbNavBarScrollState()
+                val openSaved: (WatchlistEntry) -> Unit = { entry ->
+                    openAnime(
+                        AnimeCard(
+                            sourceId = entry.sourceId,
+                            url = entry.animeUrl,
+                            title = entry.title,
+                            posterUrl = entry.posterUrl,
+                            sourceName = entry.sourceName,
+                        ),
+                    )
+                }
+                TmdbHomeScreen(
+                    viewModel = tmdbViewModel,
+                    onOpenAnime = openAnime,
+                    onPlayAnime = { card ->
+                        navController.navigate(
+                            Routes.Detail(
+                                sourceId = card.sourceId,
+                                animeUrl = card.url,
+                                title = card.title,
+                                autoPlay = true,
+                            ),
+                        )
+                    },
+                    onResume = { entry -> navController.openPlayer(entry) },
+                    onOpenSaved = openSaved,
+                    onInstallExtensions = { navController.navigate(Routes.Extensions(SourceCollection.STANDARD)) },
+                    onOpenCountryTrending = { countryCode ->
+                        navController.navigate(
+                            Routes.CountryTrending(
+                                sourceId = rentaroSource.sourceId,
+                                sourceName = rentaroSource.sourceName,
+                                initialCountryCode = countryCode,
+                            ),
+                        )
+                    },
+                    navScrollState = navScrollState,
+                    showTopBar = false,
+                )
+                return
+            }
+
             val viewModel: TvHomeViewModel = viewModel(
                 key = "tv-home",
                 factory = TvHomeViewModel.factory(
@@ -347,10 +544,92 @@ private fun TvTabContent(
                 viewModel.onSelectSource(tvSourceId)
             }
 
-            TvSearchScreen(viewModel = viewModel, onOpenAnime = openAnime)
+            TvSearchScreen(
+                viewModel = viewModel,
+                onOpenAnime = openAnime,
+                onOpenPerson = { person, sourceId ->
+                    navController.navigate(
+                        Routes.Person(
+                            personId = person.id,
+                            name = person.name,
+                            role = person.role,
+                            profileUrl = person.profileUrl.orEmpty(),
+                            sourceId = sourceId,
+                        ),
+                    )
+                },
+            )
         }
 
         AppTab.BROWSE, AppTab.SHORT_REELS -> {
+            val appSettings by container.store.settings
+                .collectAsStateWithLifecycle(initialValue = AppSettings())
+            val installedExtensions by container.extensionManager.installed
+                .collectAsStateWithLifecycle()
+            val rentaroSource = remember(installedExtensions) { findRentaroSource(installedExtensions) }
+            if (appSettings.tmdbExclusiveHome && rentaroSource != null) {
+                if (tab == AppTab.BROWSE) {
+                    val exploreVm: TmdbExploreViewModel = viewModel(
+                        key = "tv-tmdb-explore-${rentaroSource.sourceId}",
+                        factory = TmdbExploreViewModel.factory(
+                            repository = container.repository,
+                            store = container.store,
+                            prefetchImages = container.prefetchImages,
+                            rentaroSourceId = rentaroSource.sourceId,
+                            rentaroSourceName = rentaroSource.sourceName,
+                        ),
+                    )
+                    TmdbExploreScreen(
+                        viewModel = exploreVm,
+                        onOpenAnime = openAnime,
+                        showShortsSwitch = false,
+                        shortsContent = {},
+                    )
+                    return
+                } else {
+                    val shortsVm: ShortsExploreViewModel = viewModel(
+                        key = "tv-tmdb-shorts-explore",
+                        factory = ShortsExploreViewModel.factory(
+                            repository = container.repository,
+                            extensions = container.extensionManager,
+                            store = container.store,
+                            prefetchImages = container.prefetchImages,
+                        ),
+                    )
+                    val openSaved: (WatchlistEntry) -> Unit = { entry ->
+                        openAnime(
+                            AnimeCard(
+                                sourceId = entry.sourceId,
+                                url = entry.animeUrl,
+                                title = entry.title,
+                                posterUrl = entry.posterUrl,
+                                sourceName = entry.sourceName,
+                            ),
+                        )
+                    }
+                    ShortsExploreScreen(
+                        viewModel = shortsVm,
+                        onOpenAnime = openAnime,
+                        onPlayAnime = { card ->
+                            navController.navigate(
+                                Routes.Detail(
+                                    sourceId = card.sourceId,
+                                    animeUrl = card.url,
+                                    title = card.title,
+                                    autoPlay = true,
+                                ),
+                            )
+                        },
+                        onResume = { entry -> navController.openPlayer(entry) },
+                        onOpenSaved = openSaved,
+                        onOpenSource = { id, name -> navController.navigate(Routes.SourceBrowse(id, name)) },
+                        onOpenExtensions = { navController.navigate(Routes.Extensions(SourceCollection.SHORT_REELS)) },
+                        showHeader = true,
+                    )
+                    return
+                }
+            }
+
             val collection = tab.extensionCollection()
             val context = LocalContext.current
             val viewModel: SourceListViewModel = viewModel(
@@ -379,6 +658,23 @@ private fun TvTabContent(
             )
         }
 
+        AppTab.HISTORY -> {
+            val viewModel: LibraryViewModel = viewModel(
+                key = "library",
+                factory = LibraryViewModel.factory(
+                    store = container.store,
+                    downloads = container.downloadController,
+                    storage = container.downloadStorage,
+                    repository = container.repository,
+                ),
+            )
+            HistoryScreen(
+                viewModel = viewModel,
+                onOpenAnime = openAnime,
+                onResume = { entry -> navController.openPlayer(entry) },
+            )
+        }
+
         AppTab.LIBRARY -> {
             val viewModel: LibraryViewModel = viewModel(
                 key = "library",
@@ -386,6 +682,7 @@ private fun TvTabContent(
                     store = container.store,
                     downloads = container.downloadController,
                     storage = container.downloadStorage,
+                    repository = container.repository,
                 ),
             )
             LibraryScreen(
@@ -402,6 +699,7 @@ private fun TvTabContent(
                         ),
                     )
                 },
+                onOpenHistory = { onSelectTab(AppTab.HISTORY) },
             )
         }
 

@@ -50,6 +50,84 @@ enum class ProviderKind {
     BUY,
 }
 
+/** A cast or crew person from TMDB credits, for the detail page. */
+data class TmdbPerson(
+    val id: Int = 0,
+    val name: String,
+    val role: String = "",
+    val profileUrl: String? = null,
+)
+
+/** One movie or TV credit on a person's filmography. */
+data class TmdbPersonCredit(
+    val tmdbId: Int,
+    val title: String,
+    val role: String = "",
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val year: String? = null,
+    /** Full ISO release or first-air date (`YYYY-MM-DD`) used for newest-to-oldest sorting. */
+    val releaseDate: String? = null,
+    val rating: Double = 0.0,
+    val voteCount: Int = 0,
+    val isMovie: Boolean = true,
+    val popularity: Double = 0.0,
+)
+
+/** Rich profile for a director or cast member, backed by TMDB and/or Wikipedia. */
+data class TmdbPersonDetail(
+    val id: Int = 0,
+    val name: String,
+    val biography: String = "",
+    val knownForDepartment: String = "",
+    val birthday: String? = null,
+    val deathday: String? = null,
+    val placeOfBirth: String? = null,
+    val profileUrl: String? = null,
+    /** Attribution label shown in the profile header ("TMDB", "Wikipedia", or "TMDB · Wikipedia"). */
+    val sourceLabel: String = "TMDB",
+    val wikipediaUrl: String? = null,
+    val credits: List<TmdbPersonCredit> = emptyList(),
+)
+
+/** Rich profile for a production studio/company, backed by TMDB (and Wikipedia description fallback). */
+data class TmdbStudioDetail(
+    val id: Int = 0,
+    val name: String,
+    val description: String = "",
+    val headquarters: String = "",
+    val originCountry: String = "",
+    val homepage: String? = null,
+    val logoUrl: String? = null,
+    val sourceLabel: String = "TMDB",
+    val wikipediaUrl: String? = null,
+    val credits: List<TmdbPersonCredit> = emptyList(),
+)
+
+/** One person hit returned by TMDB search. */
+data class TmdbSearchPerson(
+    val id: Int,
+    val name: String,
+    val knownForDepartment: String = "",
+    val profileUrl: String? = null,
+    val knownForTitles: List<String> = emptyList(),
+    val popularity: Double = 0.0,
+) {
+    fun toPerson(): TmdbPerson = TmdbPerson(
+        id = id,
+        name = name,
+        role = knownForDepartment,
+        profileUrl = profileUrl,
+    )
+}
+
+/** Combined TMDB search payload (movies, TV shows, and people) for TMDB-exclusive search. */
+data class TmdbMultiSearchResult(
+    val movies: List<TmdbCatalogueItem> = emptyList(),
+    val tv: List<TmdbCatalogueItem> = emptyList(),
+    val people: List<TmdbSearchPerson> = emptyList(),
+)
+
 /** A viewer review, for the detail page. */
 data class TmdbReview(
     val author: String,
@@ -108,11 +186,19 @@ data class TmdbExtras(
     val nextEpisodeAirDate: String = "",
     /** Episode number of the next airing, 0 when unknown. */
     val nextEpisodeNumber: Int = 0,
+    /** Directors / creators from TMDB credits and `created_by`. */
+    val directors: List<TmdbPerson> = emptyList(),
+    /** Principal cast ordered by TMDB billing order. */
+    val cast: List<TmdbPerson> = emptyList(),
+    /** Number of TMDB user votes behind the title's score, 0 when unknown. */
+    val voteCount: Int = 0,
 ) {
     val hasAnything: Boolean
         get() = videos.isNotEmpty() ||
             providers.isNotEmpty() ||
             reviews.isNotEmpty() ||
             certification.isNotBlank() ||
-            keywords.isNotEmpty()
+            keywords.isNotEmpty() ||
+            directors.isNotEmpty() ||
+            cast.isNotEmpty()
 }

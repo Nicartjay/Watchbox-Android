@@ -1,5 +1,11 @@
 package space.nicart.watchbox.ui.browse
 
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.LiquidGlassSurface
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -455,8 +461,8 @@ private fun ToggleRow(label: String, selected: Boolean, onClick: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(20.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(if (selected) tokens.colors.accent else tokens.colors.surface),
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (selected) tokens.colors.accent else tokens.colors.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
             if (selected) {
@@ -488,7 +494,7 @@ private fun TriStateRow(label: String, state: Int, onClick: () -> Unit) {
         AnimeFilter.TriState.STATE_EXCLUDE ->
             Triple(tokens.colors.danger, tokens.colors.textPrimary, "−")
 
-        else -> Triple(tokens.colors.surface, tokens.colors.textMuted, "")
+        else -> Triple(tokens.colors.surfaceContainerHigh, tokens.colors.textMuted, "")
     }
     val triInteraction = rememberFocusInteraction()
 
@@ -509,7 +515,7 @@ private fun TriStateRow(label: String, state: Int, onClick: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(20.dp)
-                .clip(RoundedCornerShape(5.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(background),
             contentAlignment = Alignment.Center,
         ) {
@@ -561,14 +567,14 @@ private fun SelectRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .adaptiveFocus(optionInteraction, RoundedCornerShape(8.dp), scale = false)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) tokens.colors.accent else tokens.colors.surface)
+                    .adaptiveFocus(optionInteraction, RoundedCornerShape(10.dp), scale = false)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isSelected) tokens.colors.accent else tokens.colors.surfaceContainerHigh)
                     .clickable(
                         interactionSource = optionInteraction,
                         indication = LocalIndication.current,
                     ) { onSelect(index) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
             )
         }
     }
@@ -598,14 +604,14 @@ private fun SortRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .adaptiveFocus(sortInteraction, RoundedCornerShape(8.dp), scale = false)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) tokens.colors.accent else tokens.colors.surface)
+                    .adaptiveFocus(sortInteraction, RoundedCornerShape(10.dp), scale = false)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isSelected) tokens.colors.accent else tokens.colors.surfaceContainerHigh)
                     .clickable(
                         interactionSource = sortInteraction,
                         indication = LocalIndication.current,
                     ) { onSelect(index) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(

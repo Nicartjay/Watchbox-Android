@@ -1,5 +1,10 @@
 package space.nicart.watchbox.ui.player
 
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.LiquidGlassSurface
+import space.nicart.watchbox.core.ui.LocalReduceMotion
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -96,23 +101,26 @@ fun CastingOverlay(
                 // Pulsed rather than static. A cast session has no other movement on this
                 // screen once the controls hide, and a still icon over a black rectangle is
                 // hard to distinguish from a frozen app.
-                val transition = rememberInfiniteTransition(label = "cast-pulse")
-                val pulse by transition.animateFloat(
-                    initialValue = 0.55f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 1_400),
-                        repeatMode = RepeatMode.Reverse,
-                    ),
-                    label = "cast-pulse-alpha",
-                )
+                val reduceMotion = LocalReduceMotion.current
+                val pulse = if (reduceMotion) {
+                    0.92f
+                } else {
+                    val transition = rememberInfiniteTransition(label = "cast-pulse")
+                    transition.animateFloat(
+                        initialValue = 0.55f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1_400),
+                            repeatMode = RepeatMode.Reverse,
+                        ),
+                        label = "cast-pulse-alpha",
+                    ).value
+                }
 
-                Box(
-                    modifier = Modifier
-                        .size(96.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(tokens.colors.surfaceCard),
-                    contentAlignment = Alignment.Center,
+                LiquidGlassSurface(
+                    shape = CircleShape,
+                    variant = GlassVariant.Regular,
+                    modifier = Modifier.size(96.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.CastConnected,

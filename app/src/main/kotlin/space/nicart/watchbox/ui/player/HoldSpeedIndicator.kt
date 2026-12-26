@@ -1,5 +1,9 @@
 package space.nicart.watchbox.ui.player
 
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.LiquidGlassSurface
+import space.nicart.watchbox.core.ui.WbTokens
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,30 +34,31 @@ import space.nicart.watchbox.core.ui.wbType
 @Composable
 internal fun HoldSpeedIndicator(visible: Boolean, modifier: Modifier = Modifier) {
     val tokens = MaterialTheme.wb
-    val badgeShape = RoundedCornerShape(10.dp)
+    val badgeShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut(), modifier = modifier) {
-        Row(
-            modifier = Modifier
-                .clip(badgeShape)
-                .background(Color.Black.copy(alpha = 0.76f))
-                .border(1.dp, tokens.colors.accent.copy(alpha = 0.50f), badgeShape)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        LiquidGlassSurface(
+            shape = badgeShape,
+            variant = GlassVariant.Regular,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.FastForward,
-                contentDescription = null,
-                tint = tokens.colors.accent,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = stringResource(R.string.player_hold_speed),
-                style = MaterialTheme.wbType.bodyMd,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FastForward,
+                    contentDescription = null,
+                    tint = tokens.colors.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.player_hold_speed),
+                    style = MaterialTheme.wbType.bodyMd,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+            }
         }
     }
 }

@@ -9,6 +9,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -53,12 +54,24 @@ class YouTubeTrailerApi(
     @Volatile
     private var visitor: String? = null
 
-    override suspend fun trailer(tmdbId: Int, isMovie: Boolean): Trailer? {
+    override suspend fun trailer(tmdbId: Int, isMovie: Boolean): Trailer? =
+        trailerExcluding(tmdbId, imdbId = null, isMovie = isMovie, excludedUrls = emptySet())
+
+    override suspend fun trailerExcluding(
+        tmdbId: Int,
+        imdbId: String?,
+        isMovie: Boolean,
+        excludedUrls: Set<String>,
+    ): Trailer? {
         if (tmdbId <= 0) return null
-        val found = runCatching { videos(tmdbId, isMovie) }.getOrNull().orEmpty()
-        return pickTrailerKeys(found)
-            .take(MAX_CANDIDATES)
-            .firstNotNullOfOrNull { key -> resolve(key) }
+        return withTimeoutOrNull(TOTAL_TIMEOUT_MS) {
+            val found = runCatching { videos(tmdbId, isMovie) }.getOrNull().orEmpty()
+            pickTrailerKeys(found)
+                .take(MAX_CANDIDATES)
+                .firstNotNullOfOrNull { key ->
+                    resolve(key)?.takeIf { it.url !in excludedUrls }
+                }
+        }
     }
 
     private suspend fun resolve(videoId: String): Trailer? {
@@ -101,20 +114,24 @@ class YouTubeTrailerApi(
     }
 
     private suspend fun attempt(videoId: String, visitorData: String): Attempt {
-        val response = runCatching {
-            client.post(PLAYER_URL) {
-                contentType(ContentType.Application.Json)
-                header("User-Agent", VISIONOS_USER_AGENT)
-                header("X-YouTube-Client-Name", CLIENT_NAME_ID)
-                header("X-YouTube-Client-Version", CLIENT_VERSION)
-                header("Origin", "https://www.youtube.com")
-                header("X-Goog-Visitor-Id", visitorData)
-                setBody(json.encodeToString(PlayerRequest.serializer(), playerRequest(videoId)))
-            }
-        }.getOrNull() ?: return Attempt.Retry
+        val response = withTimeoutOrNull(ATTEMPT_TIMEOUT_MS) {
+            runCatching {
+                client.post(PLAYER_URL) {
+                    contentType(ContentType.Application.Json)
+                    header("User-Agent", VISIONOS_USER_AGENT)
+                    header("X-YouTube-Client-Name", CLIENT_NAME_ID)
+                    header("X-YouTube-Client-Version", CLIENT_VERSION)
+                    header("Origin", "https://www.youtube.com")
+                    header("X-Goog-Visitor-Id", visitorData)
+                    setBody(json.encodeToString(PlayerRequest.serializer(), playerRequest(videoId)))
+                }
+            }.getOrNull()
+        } ?: return Attempt.Retry
 
         if (!response.status.isSuccess()) return Attempt.Retry
-        val body = runCatching { response.bodyAsText() }.getOrNull() ?: return Attempt.Retry
+        val body = withTimeoutOrNull(ATTEMPT_TIMEOUT_MS) {
+            runCatching { response.bodyAsText() }.getOrNull()
+        } ?: return Attempt.Retry
         val parsed = parsePlayer(body) ?: return Attempt.Retry
 
         return when {
@@ -128,12 +145,14 @@ class YouTubeTrailerApi(
     private suspend fun visitor(forceRefresh: Boolean): String? {
         if (!forceRefresh) visitor?.let { return it }
 
-        val body = runCatching {
-            val response = client.get(SW_DATA_URL) {
-                header("User-Agent", VISIONOS_USER_AGENT)
-            }
-            if (response.status.isSuccess()) response.bodyAsText() else null
-        }.getOrNull()
+        val body = withTimeoutOrNull(VISITOR_TIMEOUT_MS) {
+            runCatching {
+                val response = client.get(SW_DATA_URL) {
+                    header("User-Agent", VISIONOS_USER_AGENT)
+                }
+                if (response.status.isSuccess()) response.bodyAsText() else null
+            }.getOrNull()
+        }
 
         val parsed = body?.let(::parseVisitorData)
         if (parsed != null) visitor = parsed
@@ -149,6 +168,11 @@ class YouTubeTrailerApi(
         private const val MIN_VISITOR_LENGTH = 100
         private const val MAX_CANDIDATES = 3
         private const val HLS_MIME_TYPE = "application/x-mpegURL"
+
+        /** Tight per-step & overall caps so YouTube fallback never stalls the Detail hero. */
+        internal const val VISITOR_TIMEOUT_MS: Long = 2_500L
+        internal const val ATTEMPT_TIMEOUT_MS: Long = 3_500L
+        internal const val TOTAL_TIMEOUT_MS: Long = 6_500L
 
         private const val VISIONOS_USER_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +

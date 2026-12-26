@@ -1,5 +1,8 @@
 package space.nicart.watchbox.ui.update
 
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
@@ -58,6 +61,7 @@ import space.nicart.watchbox.core.ui.LocalLayoutMetrics
 import space.nicart.watchbox.core.ui.adaptiveFocus
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.wb
+import space.nicart.watchbox.ui.components.WbMarkdownText
 
 /**
  * Cinema-grade launch update modal.
@@ -254,10 +258,9 @@ fun UpdatePromptDialog(
                                     color = tokens.colors.textSecondary,
                                 )
                                 // Scrollable and capped: long changelogs never push buttons off-screen.
-                                Text(
-                                    text = notes.trim(),
-                                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                                    color = tokens.colors.textMuted,
+                                WbMarkdownText(
+                                    markdown = notes.trim(),
+                                    textColor = tokens.colors.textMuted,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(max = NOTES_MAX_HEIGHT)
@@ -387,19 +390,14 @@ private fun VersionChip(
     highlighted: Boolean,
 ) {
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
     Box(
         modifier = Modifier
             .clip(shape)
             .background(
-                if (highlighted) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard,
+                if (highlighted) tokens.colors.accent.copy(alpha = 0.20f) else tokens.colors.surfaceContainerHigh,
             )
-            .border(
-                width = 1.dp,
-                color = if (highlighted) tokens.colors.accent.copy(alpha = 0.36f) else tokens.colors.borderSubtle,
-                shape = shape,
-            )
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Text(
             text = text,
@@ -421,25 +419,21 @@ private fun PromptButton(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     Row(
         modifier = modifier
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(if (primary) tokens.colors.accent else tokens.colors.surfaceCard)
-            .border(
-                width = 1.dp,
-                color = if (primary) tokens.colors.accent else tokens.colors.borderSubtle,
-                shape = shape,
-            )
+            .background(if (primary) tokens.colors.heroPrimaryCta else tokens.colors.surfaceContainerHigh)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
@@ -447,7 +441,7 @@ private fun PromptButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (primary) tokens.colors.onAccent else tokens.colors.textSecondary,
+                tint = if (primary) tokens.colors.heroOnPrimaryCta else tokens.colors.textSecondary,
                 modifier = Modifier.size(16.dp),
             )
         }
@@ -455,7 +449,7 @@ private fun PromptButton(
             text = label,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            color = if (primary) tokens.colors.onAccent else tokens.colors.textSecondary,
+            color = if (primary) tokens.colors.heroOnPrimaryCta else tokens.colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

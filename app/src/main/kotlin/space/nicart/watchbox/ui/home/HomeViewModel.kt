@@ -23,6 +23,7 @@ import space.nicart.watchbox.extension.ExtensionManager
 import space.nicart.watchbox.extension.SourceCollection
 import space.nicart.watchbox.ui.browse.SourceEntry
 import space.nicart.watchbox.ui.browse.sourceEntries
+import space.nicart.watchbox.ui.startup.StartupLoadState
 
 data class HomeUiState(
     val isLoading: Boolean = true,
@@ -53,10 +54,18 @@ class HomeViewModel(
     private val extensions: ExtensionManager,
     private val store: WatchBoxStore,
     private val collection: SourceCollection = SourceCollection.ALL,
+    private val preloadImagesWithProgress: suspend (List<String>, (Int, Int) -> Unit) -> Unit = { _, onProgress ->
+        onProgress(0, 0)
+    },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    private val _startupState = MutableStateFlow(StartupLoadState())
+    val startupState: StateFlow<StartupLoadState> = _startupState.asStateFlow()
+
+    private var startupPreloadDone: Boolean = false
 
     /** Optional source filter chip selection on Home; null shows every source row. */
     private val _selectedSourceId = MutableStateFlow<Long?>(null)
@@ -172,6 +181,7 @@ class HomeViewModel(
                     hasOnlyShortReels = onlyShortReels,
                     feed = null,
                 )
+                finishStartupWithoutImages()
                 return@launch
             }
 
@@ -192,6 +202,7 @@ class HomeViewModel(
                         feed = feed,
                         hasNoRepos = !hasRepos,
                     )
+                    runStartupImagePreloadIfNeeded(feed)
                 }
                 .onFailure { error ->
                     _uiState.value = _uiState.value.copy(
@@ -199,8 +210,66 @@ class HomeViewModel(
                         isRefreshing = false,
                         errorMessage = error.friendlyMessage(),
                     )
+                    finishStartupWithoutImages()
                 }
         }
+    }
+
+    private suspend fun runStartupImagePreloadIfNeeded(feed: HomeFeed) {
+        if (startupPreloadDone) return
+        val urls = buildList {
+            feed.hero.forEach { card ->
+                card.portraitHeroImage?.let(::add)
+                card.fullBleedImage?.let(::add)
+                card.logoUrl?.let(::add)
+            }
+            feed.featured.take(6).forEach { card ->
+                (card.backdropUrl ?: card.displayPoster)?.let(::add)
+            }
+            feed.rows.forEach { row ->
+                row.items.take(6).forEach { card ->
+                    card.displayPoster?.let(::add)
+                }
+            }
+        }.filter { it.isNotBlank() }.distinct()
+
+        if (urls.isEmpty()) {
+            finishStartupWithoutImages()
+            return
+        }
+
+        _startupState.value = StartupLoadState(
+            dataReady = true,
+            loadedImages = 0,
+            totalImages = urls.size,
+            allImagesLoaded = false,
+        )
+        preloadImagesWithProgress(urls) { loaded, total ->
+            _startupState.value = StartupLoadState(
+                dataReady = true,
+                loadedImages = loaded,
+                totalImages = total,
+                allImagesLoaded = false,
+            )
+        }
+        startupPreloadDone = true
+        _startupState.value = StartupLoadState(
+            dataReady = true,
+            loadedImages = urls.size,
+            totalImages = urls.size,
+            allImagesLoaded = true,
+        )
+    }
+
+    private fun finishStartupWithoutImages() {
+        if (startupPreloadDone) return
+        startupPreloadDone = true
+        _startupState.value = StartupLoadState(
+            dataReady = true,
+            loadedImages = 0,
+            totalImages = 0,
+            allImagesLoaded = true,
+        )
     }
 
     fun removeFromHistory(key: String) {
@@ -217,10 +286,19 @@ class HomeViewModel(
             extensions: ExtensionManager,
             store: WatchBoxStore,
             collection: SourceCollection = SourceCollection.ALL,
+            preloadImagesWithProgress: suspend (List<String>, (Int, Int) -> Unit) -> Unit = { _, onProgress ->
+                onProgress(0, 0)
+            },
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                HomeViewModel(repository, extensions, store, collection) as T
+                HomeViewModel(
+                    repository = repository,
+                    extensions = extensions,
+                    store = store,
+                    collection = collection,
+                    preloadImagesWithProgress = preloadImagesWithProgress,
+                ) as T
         }
     }
 }

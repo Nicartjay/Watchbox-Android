@@ -1,5 +1,21 @@
 package space.nicart.watchbox.ui.library
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.unit.sp
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+import space.nicart.watchbox.core.ui.tvParallaxContent
+import space.nicart.watchbox.core.ui.wbType
+import space.nicart.watchbox.ui.components.WbBackButton
+import space.nicart.watchbox.ui.components.WbGlassIconButton
+import space.nicart.watchbox.ui.components.WbPosterCard
+import space.nicart.watchbox.ui.components.WbShelfHeader
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -24,6 +40,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,7 +49,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -49,10 +65,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.SortByAlpha
@@ -72,8 +86,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -96,43 +112,36 @@ import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.data.local.DownloadEntry
 import space.nicart.watchbox.data.local.WatchHistoryEntry
 import space.nicart.watchbox.data.local.WatchlistEntry
+import coil.compose.SubcomposeAsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import space.nicart.watchbox.domain.AnimeCard
+import space.nicart.watchbox.domain.ContinueBannerArtwork
 import space.nicart.watchbox.ui.components.NavOverlayPadding
 import space.nicart.watchbox.ui.components.PosterMetrics
 import space.nicart.watchbox.ui.components.WbAsyncImage
 import space.nicart.watchbox.ui.components.WbProgressBar
 import space.nicart.watchbox.ui.components.sectionHorizontalPadding
+import space.nicart.watchbox.ui.detail.TrimTransparentLogoTransformation
+import space.nicart.watchbox.ui.detail.readableAccentOnWhite
+import space.nicart.watchbox.ui.detail.rememberDynamicAccentColor
 import space.nicart.watchbox.ui.download.DownloadDeleteDialog
 import space.nicart.watchbox.ui.download.DownloadDeleteTarget
 import space.nicart.watchbox.ui.download.EpisodeDownloadStatus
 import space.nicart.watchbox.ui.download.formatBytes
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Top-level Library categories with icon and localized label. */
+/** Top-level My Space categories with icon and localized label. */
 private enum class LibraryTab(
     val labelRes: Int,
     val icon: ImageVector,
 ) {
     MY_LIST(R.string.library_tab_my_list, Icons.Rounded.Bookmark),
-    CONTINUE(R.string.library_tab_continue, Icons.Rounded.PlayCircle),
-    HISTORY(R.string.library_tab_history, Icons.Rounded.History),
     DOWNLOADS(R.string.library_tab_downloads, Icons.Rounded.CloudDownload),
 }
 
-private enum class HistoryBucket(val labelRes: Int) {
-    TODAY(R.string.library_history_today),
-    YESTERDAY(R.string.library_history_yesterday),
-    THIS_WEEK(R.string.library_history_this_week),
-    EARLIER(R.string.library_history_earlier),
-}
-
 /**
- * Library: personal collection across saved titles, Continue Watching hero & queue,
- * chronological watch history timeline, and grouped offline downloads.
+ * My Space: personal collection across saved titles and grouped offline downloads.
  */
 @UnstableApi
 @Composable
@@ -143,6 +152,10 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
     /** Opens a finished download. Null leaves its rows un-tappable. */
     onPlayDownload: ((DownloadEntry) -> Unit)? = null,
+    /** Optional Settings shortcut shown in the My Space top bar on phones. */
+    onOpenSettings: (() -> Unit)? = null,
+    /** Optional History shortcut triggered by tapping the Watched stat column. */
+    onOpenHistory: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val activeTabName by viewModel.activeTabName.collectAsStateWithLifecycle()
@@ -154,6 +167,7 @@ fun LibraryScreen(
         LibraryTab.entries.firstOrNull { it.name == activeTabName } ?: LibraryTab.MY_LIST
     }
 
+    var showSubView by rememberSaveable { mutableStateOf(false) }
     var searchExpanded by remember { mutableStateOf(searchQuery.isNotEmpty()) }
     var manageMyList by remember { mutableStateOf(false) }
 
@@ -162,6 +176,15 @@ fun LibraryScreen(
     var pendingDelete by remember { mutableStateOf<DownloadDeleteTarget?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedDownloadKeys by remember { mutableStateOf(emptySet<String>()) }
+    var initialExpandedDownloadTitleKey by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = showSubView) {
+        showSubView = false
+        searchExpanded = false
+        manageMyList = false
+        selectionMode = false
+        initialExpandedDownloadTitleKey = null
+    }
 
     // Drop keys for downloads that were deleted or finished removal externally, and leave
     // selection mode when the list becomes empty.
@@ -188,8 +211,6 @@ fun LibraryScreen(
 
     fun tabCount(entry: LibraryTab): Int = when (entry) {
         LibraryTab.MY_LIST -> state.myList.size
-        LibraryTab.CONTINUE -> state.continueWatching.size
-        LibraryTab.HISTORY -> state.history.size
         LibraryTab.DOWNLOADS -> downloadTitleCount
     }
 
@@ -203,37 +224,85 @@ fun LibraryScreen(
         val paneGap = if (isWide) foldable.hingeAwareGap(12.dp) else 12.dp
         val columns = LocalLayoutMetrics.current.gridColumnsScaled(LocalPosterScale.current)
 
+        // Subtle top atmospheric wash matching Cinevia
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(140.dp)
                 .background(
                     Brush.verticalGradient(
-                        0f to tokens.colors.accent.copy(alpha = 0.09f),
-                        0.6f to tokens.colors.accent.copy(alpha = 0.02f),
+                        0f to tokens.colors.accent.copy(alpha = 0.06f),
                         1f to Color.Transparent,
                     ),
                 ),
         )
 
+        if (!showSubView) {
+            MySpaceOverview(
+                state = state,
+                padding = padding,
+                onOpenSettings = onOpenSettings,
+                onOpenHistory = onOpenHistory,
+                onOpenSearch = {
+                    initialExpandedDownloadTitleKey = null
+                    showSubView = true
+                    searchExpanded = true
+                },
+                onOpenTab = { target ->
+                    initialExpandedDownloadTitleKey = null
+                    viewModel.selectTab(target.name)
+                    showSubView = true
+                },
+                onOpenAnime = onOpenAnime,
+                onResume = onResume,
+                onOpenDownloadGroup = { group ->
+                    val single = group.entries.singleOrNull()
+                    if (single != null && single.isComplete && onPlayDownload != null) {
+                        onPlayDownload(single)
+                    } else {
+                        initialExpandedDownloadTitleKey = group.titleKey
+                        viewModel.selectTab(LibraryTab.DOWNLOADS.name)
+                        showSubView = true
+                    }
+                },
+                onDeleteDownloadGroup = { group, deleteLabel ->
+                    pendingDelete = DownloadDeleteTarget(
+                        key = group.entries.first().key,
+                        label = deleteLabel,
+                        sizeBytes = group.totalSizeBytes,
+                        unfinished = group.entries.all { !it.isComplete },
+                        keys = group.entries.map { it.key },
+                    )
+                },
+            )
+        } else {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Elevated Library Header
+            // Sub-view Header with Back arrow to My Space overview
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = padding)
-                    .padding(top = 12.dp),
+                    .padding(top = 10.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    WbBackButton(
+                        onClick = {
+                            showSubView = false
+                            searchExpanded = false
+                            manageMyList = false
+                            selectionMode = false
+                            initialExpandedDownloadTitleKey = null
+                        },
+                        frameless = true,
+                    )
                     Text(
-                        text = stringResource(R.string.title_library),
+                        text = stringResource(tab.labelRes),
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
                         color = tokens.colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -398,38 +467,13 @@ fun LibraryScreen(
                         onRemove = viewModel::removeFromWatchlist,
                     )
 
-                    LibraryTab.CONTINUE -> ContinueWatchingTab(
-                        entries = state.continueWatching,
-                        query = searchQuery,
-                        sortByTitle = sortByTitle,
-                        isWide = isWide,
-                        columnGap = paneGap,
-                        padding = padding,
-                        onClearFilter = { viewModel.setSearchQuery("") },
-                        onResume = onResume,
-                        onOpenDetail = onOpenAnime,
-                        onRemove = viewModel::removeFromHistory,
-                    )
-
-                    LibraryTab.HISTORY -> HistoryTimelineTab(
-                        entries = state.history,
-                        query = searchQuery,
-                        sortByTitle = sortByTitle,
-                        isWide = isWide,
-                        columnGap = paneGap,
-                        padding = padding,
-                        onClearFilter = { viewModel.setSearchQuery("") },
-                        onOpenDetail = onOpenAnime,
-                        onResume = onResume,
-                        onRemove = viewModel::removeFromHistory,
-                    )
-
                     LibraryTab.DOWNLOADS -> DownloadsTab(
                         state = state,
                         query = searchQuery,
                         isWide = isWide,
                         columnGap = paneGap,
                         padding = padding,
+                        initialExpandedTitleKey = initialExpandedDownloadTitleKey,
                         selectionMode = selectionMode,
                         selectedKeys = selectedDownloadKeys,
                         onSelectionModeChange = { enabled ->
@@ -446,6 +490,7 @@ fun LibraryScreen(
                     )
                 }
             }
+        }
         }
 
         // Outside AnimatedContent so confirmation survives tab/list updates.
@@ -478,27 +523,27 @@ private fun ActiveDownloadsPill(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     Row(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(tokens.colors.accent.copy(alpha = 0.16f))
-            .border(1.dp, tokens.colors.accent.copy(alpha = 0.4f), shape)
+            .background(tokens.colors.accent.copy(alpha = 0.18f))
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
                 .size(7.dp)
-                .clip(RoundedCornerShape(3.dp))
+                .clip(CircleShape)
                 .background(tokens.colors.accent),
         )
         Text(
@@ -512,7 +557,7 @@ private fun ActiveDownloadsPill(
 }
 
 @Composable
-private fun HeaderActionPill(
+internal fun HeaderActionPill(
     icon: ImageVector,
     contentDescription: String,
     active: Boolean,
@@ -521,25 +566,25 @@ private fun HeaderActionPill(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
-    val bg = if (active) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard
-    val borderColor = if (active) tokens.colors.accent.copy(alpha = 0.45f) else tokens.colors.borderSubtle
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
+    val bg = if (active) tokens.colors.accent.copy(alpha = 0.20f) else tokens.colors.surfaceContainerHigh
     val tint = if (active) tokens.colors.accent else tokens.colors.textSecondary
 
     Row(
         modifier = Modifier
+            .defaultMinSize(minWidth = 42.dp, minHeight = 40.dp)
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
             .background(bg)
-            .border(1.dp, borderColor, shape)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = if (label != null) 12.dp else 9.dp, vertical = 8.dp),
+            .padding(horizontal = if (label != null) 14.dp else 11.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Icon(
             imageVector = icon,
@@ -569,30 +614,31 @@ private fun LibraryCategoryTab(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
-    val bg = if (selected) tokens.colors.accent else tokens.colors.surfaceCard
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
+    val bg = if (selected) tokens.colors.accent else Color.Transparent
     val content = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary
     val badgeBg = if (selected) {
-        tokens.colors.onAccent.copy(alpha = 0.20f)
+        tokens.colors.onAccent.copy(alpha = 0.14f)
     } else {
-        tokens.colors.surfaceElevated
+        tokens.colors.surfaceContainerHigh
     }
     val badgeText = if (selected) tokens.colors.onAccent else tokens.colors.textMuted
 
     Row(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
             .background(bg)
             .then(
-                if (selected) Modifier else Modifier.border(1.dp, tokens.colors.borderSubtle, shape),
+                if (selected) Modifier else Modifier.border(1.dp, tokens.colors.borderDefault, shape),
             )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -612,13 +658,13 @@ private fun LibraryCategoryTab(
         if (count > 0) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(CircleShape)
                     .background(badgeBg)
                     .padding(horizontal = 7.dp, vertical = 1.dp),
             ) {
                 Text(
                     text = "$count",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.wbType.tabularSm,
                     fontWeight = FontWeight.SemiBold,
                     color = badgeText,
                 )
@@ -628,8 +674,8 @@ private fun LibraryCategoryTab(
             Box(
                 modifier = Modifier
                     .size(7.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(if (selected) tokens.colors.onAccent else tokens.colors.accent),
+                    .clip(CircleShape)
+                    .background(if (selected) tokens.colors.accent else tokens.colors.accent),
             )
         }
     }
@@ -780,26 +826,22 @@ private fun SourceFilterPill(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     Box(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
             .background(
-                if (selected) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard,
-            )
-            .border(
-                width = 1.dp,
-                color = if (selected) tokens.colors.accent.copy(alpha = 0.45f) else tokens.colors.borderSubtle,
-                shape = shape,
+                if (selected) tokens.colors.accent.copy(alpha = 0.20f) else tokens.colors.surfaceContainerHigh,
             )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
         Text(
             text = label,
@@ -820,7 +862,7 @@ private fun LibraryPosterCard(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.poster)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -831,12 +873,12 @@ private fun LibraryPosterCard(
                 .fillMaxWidth()
                 .aspectRatio(PosterMetrics.PORTRAIT_ASPECT)
                 .adaptiveFocus(interaction, shape)
+                .cinemaPressScale(interaction)
                 .clip(shape)
-                .background(tokens.colors.surfaceCard)
-                .border(
-                    width = 1.dp,
-                    color = if (manageMode) tokens.colors.danger.copy(alpha = 0.45f) else tokens.colors.borderSubtle,
-                    shape = shape,
+                .background(tokens.colors.surfaceContainerHigh)
+                .then(
+                    if (manageMode) Modifier.border(1.5.dp, tokens.colors.danger.copy(alpha = 0.72f), shape)
+                    else Modifier,
                 )
                 .combinedClickable(
                     interactionSource = interaction,
@@ -850,39 +892,10 @@ private fun LibraryPosterCard(
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
                 fallbackLabel = card.title,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
-
-            // Bottom scrim for source badge legibility
-            if (card.sourceName.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
-                            ),
-                        ),
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(7.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.58f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = card.sourceName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.92f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
 
             if (manageMode) {
                 Box(
@@ -890,7 +903,7 @@ private fun LibraryPosterCard(
                         .align(Alignment.TopEnd)
                         .padding(7.dp)
                         .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(CircleShape)
                         .background(tokens.colors.danger),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -906,644 +919,46 @@ private fun LibraryPosterCard(
 
         Text(
             text = card.title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.wbType.editorialCardTitle,
             color = tokens.colors.textPrimary,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
-    }
-}
 
-// ------------------------------------------------------------ Continue Watching Tab
-
-@Composable
-private fun ContinueWatchingTab(
-    entries: List<WatchHistoryEntry>,
-    query: String,
-    sortByTitle: Boolean,
-    isWide: Boolean,
-    columnGap: Dp,
-    padding: Dp,
-    onClearFilter: () -> Unit,
-    onResume: (WatchHistoryEntry) -> Unit,
-    onOpenDetail: (AnimeCard) -> Unit,
-    onRemove: (String) -> Unit,
-) {
-    val filtered = remember(entries, query, sortByTitle) {
-        val needle = query.trim().lowercase()
-        entries
-            .filter { entry ->
-                needle.isEmpty() ||
-                    entry.title.lowercase().contains(needle) ||
-                    entry.sourceName.lowercase().contains(needle) ||
-                    entry.episodeLabel.lowercase().contains(needle)
-            }
-            .let { list ->
-                if (sortByTitle) list.sortedBy { it.title.lowercase() } else list
-            }
-    }
-
-    if (entries.isEmpty()) {
-        LibraryEmptyCard(
-            icon = Icons.Rounded.PlayCircle,
-            title = stringResource(R.string.library_empty_continue_title),
-            body = stringResource(R.string.library_empty_continue_body),
-            modifier = Modifier.padding(horizontal = padding),
-        )
-        return
-    }
-
-    if (filtered.isEmpty()) {
-        LibraryEmptyCard(
-            icon = Icons.Rounded.SearchOff,
-            title = stringResource(R.string.library_empty_search_title),
-            body = stringResource(R.string.library_empty_search_body),
-            actionLabel = stringResource(R.string.downloads_clear_selection),
-            onAction = onClearFilter,
-            modifier = Modifier.padding(horizontal = padding),
-        )
-        return
-    }
-
-    val hero = filtered.first()
-    val rest = filtered.drop(1)
-    val columns = if (isWide) 2 else 1
-
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        contentPadding = PaddingValues(
-            start = padding,
-            end = padding,
-            bottom = 24.dp + NavOverlayPadding,
-        ),
-        horizontalArrangement = Arrangement.spacedBy(columnGap),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        item(key = "continue-hero-${hero.key}", span = { GridItemSpan(maxLineSpan) }) {
-            ContinueHeroCard(
-                entry = hero,
-                isWide = isWide,
-                onResume = { onResume(hero) },
-                onOpenDetail = { onOpenDetail(hero.toCard()) },
-                onRemove = { onRemove(hero.key) },
-            )
-        }
-
-        items(items = rest, key = { it.key }) { entry ->
-            ContinueCompactCard(
-                entry = entry,
-                onResume = { onResume(entry) },
-                onOpenDetail = { onOpenDetail(entry.toCard()) },
-                onRemove = { onRemove(entry.key) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun ContinueHeroCard(
-    entry: WatchHistoryEntry,
-    isWide: Boolean,
-    onResume: () -> Unit,
-    onOpenDetail: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(22.dp)
-    val remaining = remember(entry.durationMs, entry.positionMs) {
-        formatRemainingDuration(entry.durationMs, entry.positionMs)
-    }
-    val pct = (entry.progress * 100f).roundToInt().coerceIn(1, 99)
-    val metaLine = listOfNotNull(
-        entry.episodeLabel.takeIf { it.isNotBlank() },
-        remaining?.let { stringResource(R.string.library_time_left, it) },
-        "$pct%",
-    ).joinToString(" · ")
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        tokens.colors.accent.copy(alpha = 0.18f),
-                        tokens.colors.surfaceCard,
-                    ),
-                ),
-            )
-            .border(1.dp, tokens.colors.accent.copy(alpha = 0.30f), shape)
-            .padding(if (isWide) 18.dp else 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (isWide) 18.dp else 14.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(if (isWide) 96.dp else 82.dp)
-                .height(if (isWide) 142.dp else 120.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(tokens.colors.surface)
-                .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(14.dp)),
-        ) {
-            WbAsyncImage(
-                url = entry.posterUrl,
-                contentDescription = entry.title,
-                contentScale = ContentScale.Crop,
-                fallbackLabel = entry.title,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        if (card.rating > 0.0 || card.sourceName.isNotBlank()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = 2.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(tokens.colors.accent.copy(alpha = 0.20f))
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                ) {
+                if (card.rating > 0.0) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = tokens.colors.warning,
+                        modifier = Modifier.size(12.dp),
+                    )
                     Text(
-                        text = stringResource(R.string.library_up_next).uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = tokens.colors.accent,
+                        text = String.format(java.util.Locale.US, "%.1f", card.rating),
+                        style = MaterialTheme.wbType.tabularSm.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = tokens.colors.warning,
+                        maxLines = 1,
                     )
                 }
-                if (entry.sourceName.isNotBlank()) {
+                if (card.sourceName.isNotBlank()) {
                     Text(
-                        text = entry.sourceName,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = card.sourceName,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                         color = tokens.colors.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-
-            Text(
-                text = entry.title,
-                style = if (isWide) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = tokens.colors.textPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            if (metaLine.isNotBlank()) {
-                Text(
-                    text = metaLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            WbProgressBar(
-                progress = entry.progress,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-            )
-
-            Spacer(Modifier.height(2.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ToolbarPillButton(
-                    label = stringResource(R.string.library_resume),
-                    icon = Icons.Rounded.PlayArrow,
-                    fill = tokens.colors.accent,
-                    contentColor = tokens.colors.onAccent,
-                    onClick = onResume,
-                )
-                ToolbarPillButton(
-                    label = stringResource(R.string.library_details),
-                    icon = Icons.Rounded.Info,
-                    onClick = onOpenDetail,
-                )
-                Spacer(Modifier.weight(1f))
-                ToolbarPillButton(
-                    icon = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.library_remove),
-                    onClick = onRemove,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ContinueCompactCard(
-    entry: WatchHistoryEntry,
-    onResume: () -> Unit,
-    onOpenDetail: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(18.dp)
-    val remaining = remember(entry.durationMs, entry.positionMs) {
-        formatRemainingDuration(entry.durationMs, entry.positionMs)
-    }
-    val pct = (entry.progress * 100f).roundToInt().coerceIn(1, 99)
-    val subLine = listOfNotNull(
-        entry.episodeLabel.takeIf { it.isNotBlank() },
-        remaining?.let { stringResource(R.string.library_time_left, it) } ?: "$pct%",
-    ).joinToString(" · ")
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(66.dp)
-                .height(96.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(tokens.colors.surface),
-        ) {
-            WbAsyncImage(
-                url = entry.posterUrl,
-                contentDescription = entry.title,
-                contentScale = ContentScale.Crop,
-                fallbackLabel = entry.title,
-                modifier = Modifier.fillMaxSize(),
-            )
-            WbProgressBar(
-                progress = entry.progress,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = tokens.colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subLine.isNotBlank()) {
-                Text(
-                    text = subLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (entry.sourceName.isNotBlank()) {
-                Text(
-                    text = entry.sourceName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.colors.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ToolbarPillButton(
-                    label = stringResource(R.string.library_resume),
-                    icon = Icons.Rounded.PlayArrow,
-                    fill = tokens.colors.accent,
-                    contentColor = tokens.colors.onAccent,
-                    onClick = onResume,
-                )
-                ToolbarPillButton(
-                    icon = Icons.Rounded.Info,
-                    contentDescription = stringResource(R.string.library_details),
-                    onClick = onOpenDetail,
-                )
-                ToolbarPillButton(
-                    icon = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.library_remove),
-                    onClick = onRemove,
-                )
-            }
-        }
-    }
-}
-
-// ------------------------------------------------------------ History Timeline Tab
-
-@Composable
-private fun HistoryTimelineTab(
-    entries: List<WatchHistoryEntry>,
-    query: String,
-    sortByTitle: Boolean,
-    isWide: Boolean,
-    columnGap: Dp,
-    padding: Dp,
-    onClearFilter: () -> Unit,
-    onOpenDetail: (AnimeCard) -> Unit,
-    onResume: (WatchHistoryEntry) -> Unit,
-    onRemove: (String) -> Unit,
-) {
-    val filtered = remember(entries, query, sortByTitle) {
-        val needle = query.trim().lowercase()
-        entries
-            .filter { entry ->
-                needle.isEmpty() ||
-                    entry.title.lowercase().contains(needle) ||
-                    entry.sourceName.lowercase().contains(needle) ||
-                    entry.episodeLabel.lowercase().contains(needle)
-            }
-            .let { list ->
-                if (sortByTitle) list.sortedBy { it.title.lowercase() } else list
-            }
-    }
-
-    if (entries.isEmpty()) {
-        LibraryEmptyCard(
-            icon = Icons.Rounded.History,
-            title = stringResource(R.string.library_empty_history_title),
-            body = stringResource(R.string.library_empty_history_body),
-            modifier = Modifier.padding(horizontal = padding),
-        )
-        return
-    }
-
-    if (filtered.isEmpty()) {
-        LibraryEmptyCard(
-            icon = Icons.Rounded.SearchOff,
-            title = stringResource(R.string.library_empty_search_title),
-            body = stringResource(R.string.library_empty_search_body),
-            actionLabel = stringResource(R.string.downloads_clear_selection),
-            onAction = onClearFilter,
-            modifier = Modifier.padding(horizontal = padding),
-        )
-        return
-    }
-
-    val columns = if (isWide) 2 else 1
-    val grouped = remember(filtered, sortByTitle) {
-        if (sortByTitle) {
-            emptyList()
-        } else {
-            val now = System.currentTimeMillis()
-            HistoryBucket.entries.mapNotNull { bucket ->
-                val bucketItems = filtered.filter { bucketFor(it.updatedAt, now) == bucket }
-                bucketItems.takeIf { it.isNotEmpty() }?.let { bucket to it }
-            }
-        }
-    }
-
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        contentPadding = PaddingValues(
-            start = padding,
-            end = padding,
-            bottom = 24.dp + NavOverlayPadding,
-        ),
-        horizontalArrangement = Arrangement.spacedBy(columnGap),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        if (sortByTitle) {
-            items(items = filtered, key = { it.key }) { entry ->
-                HistoryTimelineCard(
-                    entry = entry,
-                    onOpenDetail = { onOpenDetail(entry.toCard()) },
-                    onResume = entry.episodeUrl.takeIf { it.isNotBlank() }?.let { { onResume(entry) } },
-                    onRemove = { onRemove(entry.key) },
-                )
-            }
-        } else {
-            grouped.forEach { (bucket, bucketEntries) ->
-                item(key = "bucket-${bucket.name}", span = { GridItemSpan(maxLineSpan) }) {
-                    HistoryBucketHeader(
-                        label = stringResource(bucket.labelRes),
-                        count = bucketEntries.size,
-                    )
-                }
-                items(items = bucketEntries, key = { it.key }) { entry ->
-                    HistoryTimelineCard(
-                        entry = entry,
-                        onOpenDetail = { onOpenDetail(entry.toCard()) },
-                        onResume = entry.episodeUrl.takeIf { it.isNotBlank() }?.let { { onResume(entry) } },
-                        onRemove = { onRemove(entry.key) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HistoryBucketHeader(
-    label: String,
-    count: Int,
-) {
-    val tokens = MaterialTheme.wb
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = label.uppercase(),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = tokens.colors.textMuted,
-        )
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(8.dp))
-                .padding(horizontal = 8.dp, vertical = 1.dp),
-        ) {
-            Text(
-                text = "$count",
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.colors.textMuted,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HistoryTimelineCard(
-    entry: WatchHistoryEntry,
-    onOpenDetail: () -> Unit,
-    onResume: (() -> Unit)?,
-    onRemove: () -> Unit,
-) {
-    val tokens = MaterialTheme.wb
-    val cardInteraction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(16.dp)
-    val watched = entry.isFinished
-    val pct = (entry.progress * 100f).roundToInt().coerceIn(0, 100)
-    val whenLabel = remember(entry.updatedAt) { formatRelativeDate(entry.updatedAt) }
-    val detailMeta = listOfNotNull(
-        entry.sourceName.takeIf { it.isNotBlank() },
-        whenLabel.takeIf { it.isNotBlank() },
-    ).joinToString(" · ")
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .adaptiveFocus(cardInteraction, RoundedCornerShape(12.dp), scale = false)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(
-                    interactionSource = cardInteraction,
-                    indication = LocalIndication.current,
-                    onClick = onOpenDetail,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(58.dp)
-                    .height(84.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(tokens.colors.surface),
-            ) {
-                WbAsyncImage(
-                    url = entry.posterUrl,
-                    contentDescription = entry.title,
-                    contentScale = ContentScale.Crop,
-                    fallbackLabel = entry.title,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (watched) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .size(18.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(tokens.colors.success),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = stringResource(R.string.library_watched),
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp),
-                        )
-                    }
-                } else if (entry.progress > 0.01f) {
-                    WbProgressBar(
-                        progress = entry.progress,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth(),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = tokens.colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (entry.episodeLabel.isNotBlank()) {
-                        Text(
-                            text = entry.episodeLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                    val statusColor = if (watched) tokens.colors.success else tokens.colors.accent
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(statusColor.copy(alpha = 0.14f))
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = if (watched) stringResource(R.string.library_watched) else "$pct%",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = statusColor,
-                        )
-                    }
-                }
-                if (detailMeta.isNotBlank()) {
-                    Text(
-                        text = detailMeta,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.colors.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (onResume != null) {
-                ToolbarPillButton(
-                    icon = Icons.Rounded.PlayArrow,
-                    contentDescription = stringResource(R.string.library_resume),
-                    fill = tokens.colors.accent.copy(alpha = 0.16f),
-                    contentColor = tokens.colors.accent,
-                    onClick = onResume,
-                )
-            }
-            ToolbarPillButton(
-                icon = Icons.Rounded.Close,
-                contentDescription = stringResource(R.string.library_remove),
-                onClick = onRemove,
-            )
         }
     }
 }
@@ -1561,6 +976,7 @@ private fun DownloadsTab(
     isWide: Boolean,
     columnGap: Dp,
     padding: Dp,
+    initialExpandedTitleKey: String? = null,
     selectionMode: Boolean,
     selectedKeys: Set<String>,
     onSelectionModeChange: (Boolean) -> Unit,
@@ -1582,7 +998,9 @@ private fun DownloadsTab(
         return
     }
 
-    var collapsedGroups by remember { mutableStateOf(emptySet<String>()) }
+    var expandedGroups by remember(initialExpandedTitleKey) {
+        mutableStateOf(setOfNotNull(initialExpandedTitleKey))
+    }
 
     fun liveBytes(entry: DownloadEntry): Long =
         state.downloadProgress[entry.key]?.bytesDownloaded?.takeIf { it > 0 } ?: entry.sizeBytes
@@ -1600,38 +1018,7 @@ private fun DownloadsTab(
     }
 
     val allGroups = remember(state.downloads, state.downloadProgress) {
-        state.downloads
-            .groupBy { it.titleKey }
-            .map { (titleKey, rawEntries) ->
-                val sortedEpisodes = rawEntries.sortedWith(
-                    compareBy<DownloadEntry> { it.episodeNumber < 0f }
-                        .thenBy { it.episodeNumber }
-                        .thenBy { it.createdAt },
-                )
-                val representative = rawEntries.first()
-                val active = rawEntries.filterNot { it.isComplete }
-                // Count completed episodes as 1.0 alongside active episodes so finishing
-                // one episode advances overall progress instead of resetting the bar to 0%.
-                val overallFraction = rawEntries.map { entry ->
-                    if (entry.isComplete) {
-                        1f
-                    } else {
-                        ((state.downloadProgress[entry.key]?.percent ?: 0f) / 100f).coerceIn(0f, 1f)
-                    }
-                }.average().toFloat().coerceIn(0f, 1f)
-                DownloadGroup(
-                    titleKey = titleKey,
-                    card = representative.toCard(),
-                    entries = sortedEpisodes,
-                    totalSizeBytes = rawEntries.sumOf(::liveBytes),
-                    activeCount = active.size,
-                    aggregateFraction = overallFraction,
-                )
-            }
-            .sortedWith(
-                compareByDescending<DownloadGroup> { it.activeCount > 0 }
-                    .thenByDescending { group -> group.entries.maxOf { it.createdAt } },
-            )
+        buildDownloadGroups(state.downloads, state.downloadProgress)
     }
 
     val groups = remember(allGroups, query) {
@@ -1737,15 +1124,15 @@ private fun DownloadsTab(
 
                 DownloadGroupCard(
                     group = group,
-                    expanded = group.titleKey !in collapsedGroups,
+                    expanded = group.titleKey in expandedGroups,
                     selectionMode = selectionMode,
                     selectedKeys = selectedKeys,
                     statusFor = ::statusFor,
                     onToggleExpand = {
-                        collapsedGroups = if (group.titleKey in collapsedGroups) {
-                            collapsedGroups - group.titleKey
+                        expandedGroups = if (group.titleKey in expandedGroups) {
+                            expandedGroups - group.titleKey
                         } else {
-                            collapsedGroups + group.titleKey
+                            expandedGroups + group.titleKey
                         }
                     },
                     onToggleGroupSelect = {
@@ -1812,7 +1199,7 @@ private fun DownloadsToolbar(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.sheet)
 
     if (!selectionMode) {
         val showLabel = if (groupCount == 1) {
@@ -1834,9 +1221,8 @@ private fun DownloadsToolbar(
         Row(
             modifier = modifier
                 .clip(shape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, shape)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .background(tokens.colors.surfaceContainerLow)
+                .padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1876,9 +1262,8 @@ private fun DownloadsToolbar(
         Row(
             modifier = modifier
                 .clip(shape)
-                .background(tokens.colors.surfaceElevated)
-                .border(1.dp, tokens.colors.accent.copy(alpha = 0.35f), shape)
-                .padding(horizontal = 14.dp, vertical = 9.dp),
+                .background(tokens.colors.surfaceContainerHigh)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1918,7 +1303,7 @@ private fun DownloadsToolbar(
 // ------------------------------------------------------------ Shared UI Primitives
 
 @Composable
-private fun LibraryEmptyCard(
+internal fun LibraryEmptyCard(
     icon: ImageVector,
     title: String,
     body: String,
@@ -1927,7 +1312,7 @@ private fun LibraryEmptyCard(
     onAction: (() -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.sheet)
 
     Box(
         modifier = modifier
@@ -1940,8 +1325,7 @@ private fun LibraryEmptyCard(
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .clip(shape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, shape)
+                .background(tokens.colors.surfaceContainerLow)
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1949,9 +1333,8 @@ private fun LibraryEmptyCard(
             Box(
                 modifier = Modifier
                     .size(54.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(tokens.colors.accent.copy(alpha = 0.14f))
-                    .border(1.dp, tokens.colors.accent.copy(alpha = 0.30f), RoundedCornerShape(14.dp)),
+                    .clip(CircleShape)
+                    .background(tokens.colors.accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1978,8 +1361,8 @@ private fun LibraryEmptyCard(
                 Spacer(Modifier.height(4.dp))
                 ToolbarPillButton(
                     label = actionLabel,
-                    fill = tokens.colors.accent,
-                    contentColor = tokens.colors.onAccent,
+                    fill = tokens.colors.heroPrimaryCta,
+                    contentColor = tokens.colors.heroOnPrimaryCta,
                     onClick = onAction,
                 )
             }
@@ -1988,35 +1371,33 @@ private fun LibraryEmptyCard(
 }
 
 @Composable
-private fun ToolbarPillButton(
+internal fun ToolbarPillButton(
     onClick: () -> Unit,
     label: String? = null,
     icon: ImageVector? = null,
     contentDescription: String? = null,
-    fill: Color = MaterialTheme.wb.colors.surfaceCard,
+    fill: Color = MaterialTheme.wb.colors.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.wb.colors.textPrimary,
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
-    val isAccentFill = fill != tokens.colors.surfaceCard
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
+    val isAccentFill = fill != tokens.colors.surfaceContainerHigh
 
     Row(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
             .background(fill)
-            .then(
-                if (isAccentFill) Modifier else Modifier.border(1.dp, tokens.colors.borderDefault, shape),
-            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = if (label != null) 12.dp else 8.dp, vertical = 7.dp),
+            .padding(horizontal = if (label != null) 14.dp else 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
         if (icon != null) {
             Icon(
@@ -2054,37 +1435,631 @@ private fun formatRemainingDuration(durationMs: Long, positionMs: Long): String?
     }
 }
 
-private fun bucketFor(timestampMs: Long, nowMs: Long): HistoryBucket {
-    if (timestampMs <= 0L) return HistoryBucket.EARLIER
-    val startOfToday = Calendar.getInstance().apply {
-        timeInMillis = nowMs
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
+// ------------------------------------------------------------ Cinevia My Space Overview
 
-    return when {
-        timestampMs >= startOfToday -> HistoryBucket.TODAY
-        timestampMs >= startOfToday - DAY_MS -> HistoryBucket.YESTERDAY
-        timestampMs >= startOfToday - 7L * DAY_MS -> HistoryBucket.THIS_WEEK
-        else -> HistoryBucket.EARLIER
+@Composable
+private fun MySpaceOverview(
+    state: LibraryUiState,
+    padding: Dp,
+    onOpenSettings: (() -> Unit)?,
+    onOpenHistory: (() -> Unit)?,
+    onOpenSearch: () -> Unit,
+    onOpenTab: (LibraryTab) -> Unit,
+    onOpenAnime: (AnimeCard) -> Unit,
+    onResume: (WatchHistoryEntry) -> Unit,
+    onOpenDownloadGroup: (DownloadGroup) -> Unit,
+    onDeleteDownloadGroup: (DownloadGroup, String) -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val topContinue = state.continueWatching.firstOrNull()
+    val downloadGroups = remember(state.downloads, state.downloadProgress) {
+        buildDownloadGroups(state.downloads, state.downloadProgress)
+    }
+    val previewGroups = remember(downloadGroups) { downloadGroups.take(6) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            top = 12.dp,
+            bottom = 28.dp + NavOverlayPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+    ) {
+        // Editorial Serif header matching Screen 3
+        item(key = "myspace-header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = padding),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.title_library),
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontSize = 32.sp,
+                            lineHeight = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = tokens.colors.textPrimary,
+                    )
+                    Text(
+                        text = stringResource(R.string.my_space_subtitle),
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        color = tokens.colors.textMuted,
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WbGlassIconButton(
+                        icon = Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.library_search_action),
+                        frameless = true,
+                        onClick = onOpenSearch,
+                    )
+                    if (onOpenSettings != null) {
+                        WbGlassIconButton(
+                            icon = Icons.Rounded.Settings,
+                            contentDescription = stringResource(R.string.nav_settings),
+                            frameless = true,
+                            onClick = onOpenSettings,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3-column live stats card
+        item(key = "myspace-stats") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = padding)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(tokens.colors.surfaceContainerLow)
+                    .padding(vertical = 16.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MySpaceStatColumn(
+                    value = state.myList.size.toString(),
+                    label = stringResource(R.string.my_space_stat_watchlist),
+                    onClick = { onOpenTab(LibraryTab.MY_LIST) },
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .width(0.5.dp)
+                        .height(28.dp)
+                        .background(tokens.colors.borderSubtle),
+                )
+                MySpaceStatColumn(
+                    value = state.history.size.toString(),
+                    label = stringResource(R.string.my_space_stat_watched),
+                    onClick = onOpenHistory,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .width(0.5.dp)
+                        .height(28.dp)
+                        .background(tokens.colors.borderSubtle),
+                )
+                MySpaceStatColumn(
+                    value = downloadGroups.size.toString(),
+                    label = stringResource(R.string.my_space_stat_downloads),
+                    onClick = { onOpenTab(LibraryTab.DOWNLOADS) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        // Continue Watching spotlight banner in Screen 3's warm atmospheric banner slot
+        if (topContinue != null) {
+            item(key = "myspace-continue-banner") {
+                MySpaceContinueBanner(
+                    entry = topContinue,
+                    artwork = state.topContinueArtwork,
+                    onResume = { onResume(topContinue) },
+                    onOpenDetail = {
+                        onOpenAnime(
+                            AnimeCard(
+                                sourceId = topContinue.sourceId,
+                                url = topContinue.animeUrl,
+                                title = topContinue.title,
+                                posterUrl = topContinue.posterUrl,
+                                sourceName = topContinue.sourceName,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.padding(horizontal = padding),
+                )
+            }
+        }
+
+        // My Watchlist horizontal serif poster rail
+        item(key = "myspace-watchlist") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                WbShelfHeader(
+                    title = stringResource(R.string.my_space_watchlist_heading),
+                    onViewAll = { onOpenTab(LibraryTab.MY_LIST) },
+                    modifier = Modifier.padding(horizontal = padding),
+                )
+                if (state.myList.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = padding)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tokens.colors.surfaceContainerLow)
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.library_empty_mylist_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.colors.textMuted,
+                        )
+                    }
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = padding),
+                        horizontalArrangement = Arrangement.spacedBy(PosterMetrics.ItemSpacing),
+                    ) {
+                        items(state.myList.take(15), key = { it.key }) { entry ->
+                            val card = AnimeCard(
+                                sourceId = entry.sourceId,
+                                url = entry.animeUrl,
+                                title = entry.title,
+                                posterUrl = entry.posterUrl,
+                                sourceName = entry.sourceName,
+                            )
+                            WbPosterCard(
+                                card = card,
+                                width = 110.dp,
+                                subtitle = entry.sourceName,
+                                sharedElementKey = "poster-${entry.key}",
+                                onClick = { onOpenAnime(card) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Downloads compact vertical list matching Screen 3
+        item(key = "myspace-downloads") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                WbShelfHeader(
+                    title = stringResource(R.string.my_space_downloads_heading),
+                    onViewAll = { onOpenTab(LibraryTab.DOWNLOADS) },
+                    modifier = Modifier.padding(horizontal = padding),
+                )
+                if (previewGroups.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = padding)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tokens.colors.surfaceContainerLow)
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.empty_downloads_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.colors.textMuted,
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = padding),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        previewGroups.forEach { group ->
+                            MySpaceDownloadGroupRow(
+                                group = group,
+                                onOpen = { onOpenDownloadGroup(group) },
+                                onDelete = { label -> onDeleteDownloadGroup(group, label) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-private fun formatRelativeDate(timestampMs: Long): String {
-    if (timestampMs <= 0L) return ""
-    val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
-    val mins = diffMs / 60_000L
-    val hours = mins / 60L
-    return when {
-        mins < 1L -> "Just now"
-        mins < 60L -> "${mins}m ago"
-        hours < 24L -> "${hours}h ago"
-        hours < 48L -> "Yesterday"
-        else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(timestampMs))
+@Composable
+private fun MySpaceStatColumn(
+    value: String,
+    label: String,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = rememberFocusInteraction()
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = LocalIndication.current,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.wbType.tabularMd.copy(
+                fontSize = 20.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = tokens.colors.textPrimary,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+            color = tokens.colors.textMuted,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun MySpaceContinueBanner(
+    entry: WatchHistoryEntry,
+    artwork: ContinueBannerArtwork?,
+    onResume: () -> Unit,
+    onOpenDetail: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    val context = LocalContext.current
+    val shape = RoundedCornerShape(18.dp)
+    val remaining = remember(entry.durationMs, entry.positionMs) {
+        formatRemainingDuration(entry.durationMs, entry.positionMs)
+    }
+    val pct = (entry.progress * 100f).roundToInt().coerceIn(1, 99)
+    val metaLine = listOfNotNull(
+        entry.episodeLabel.takeIf { it.isNotBlank() },
+        remaining?.let { stringResource(R.string.library_time_left, it) } ?: "$pct%",
+    ).joinToString(" · ")
+
+    val bgImageUrl = artwork?.backdropUrl?.takeIf { it.isNotBlank() } ?: entry.posterUrl
+    val logoUrl = artwork?.logoUrl?.takeIf { it.isNotBlank() }
+    val bannerAccent = rememberDynamicAccentColor(
+        primaryUrl = logoUrl,
+        fallbackUrl = bgImageUrl,
+        defaultColor = tokens.colors.accent,
+    )
+    val resumeInk = remember(bannerAccent) { readableAccentOnWhite(bannerAccent) }
+    val gradientStart = remember(bannerAccent) {
+        lerp(bannerAccent, Color(0xFF0E0E13), 0.24f)
+    }
+    val gradientMid = remember(bannerAccent) {
+        lerp(Color(0xFF101015), bannerAccent, 0.28f)
+    }
+    val gradientEnd = remember(bannerAccent) {
+        lerp(Color(0xFF101015), bannerAccent, 0.14f)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(156.dp)
+            .clip(shape)
+            .background(gradientMid)
+            .border(1.dp, bannerAccent.copy(alpha = 0.28f), shape)
+            .clickable(onClick = onOpenDetail),
+    ) {
+        WbAsyncImage(
+            url = bgImageUrl,
+            contentDescription = entry.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.00f to gradientStart.copy(alpha = 0.92f),
+                        0.56f to gradientMid.copy(alpha = 0.78f),
+                        1.00f to gradientEnd.copy(alpha = 0.84f),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.72f to Color.Black.copy(alpha = 0.22f),
+                        1.0f to Color.Black.copy(alpha = 0.52f),
+                    ),
+                ),
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.library_up_next).uppercase(),
+                    style = MaterialTheme.wbType.eyebrow,
+                    color = Color.White.copy(alpha = 0.86f),
+                )
+
+                if (logoUrl != null) {
+                    val logoRequest = remember(context, logoUrl) {
+                        ImageRequest.Builder(context)
+                            .data(logoUrl)
+                            .memoryCacheKey("$logoUrl#banner-trim")
+                            .diskCacheKey(logoUrl)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .transformations(TrimTransparentLogoTransformation)
+                            .crossfade(200)
+                            .build()
+                    }
+                    SubcomposeAsyncImage(
+                        model = logoRequest,
+                        contentDescription = entry.title,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .heightIn(min = 32.dp, max = 56.dp)
+                            .widthIn(max = 210.dp),
+                        loading = {
+                            Text(
+                                text = entry.title,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 21.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        error = {
+                            Text(
+                                text = entry.title,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 21.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                } else {
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (metaLine.isNotBlank()) {
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = Color.White.copy(alpha = 0.84f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 40.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White)
+                    .clickable(onClick = onResume)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = resumeInk,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.library_resume),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = resumeInk,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MySpaceDownloadGroupRow(
+    group: DownloadGroup,
+    onOpen: () -> Unit,
+    onDelete: (String) -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val thumbShape = RoundedCornerShape(10.dp)
+    val episodeCount = group.entries.size
+    val episodeLabel = if (episodeCount == 1) {
+        stringResource(R.string.downloads_episode_count_one)
+    } else {
+        stringResource(R.string.downloads_episode_count_many, episodeCount)
+    }
+    val activeLabel = if (group.activeCount > 0) {
+        val percent = (group.aggregateFraction * 100f).roundToInt().coerceIn(0, 100)
+        "${stringResource(R.string.downloads_active_count, group.activeCount)} · $percent%"
+    } else {
+        null
+    }
+    val deleteLabel = if (episodeCount == 1) {
+        group.entries.first().episodeDisplayName()
+    } else {
+        stringResource(R.string.downloads_delete_group_label, episodeCount, group.card.title)
+    }
+    val meta = listOfNotNull(
+        group.totalSizeBytes.takeIf { it > 0L }?.let(::formatBytes),
+        episodeLabel,
+        activeLabel,
+    ).joinToString(" · ")
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onOpen)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(92.dp)
+                .height(54.dp)
+                .clip(thumbShape)
+                .background(tokens.colors.surfaceContainerLow),
+        ) {
+            WbAsyncImage(
+                url = group.card.posterUrl,
+                contentDescription = group.card.title,
+                contentScale = ContentScale.Crop,
+                fallbackLabel = group.card.title,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            if (episodeCount > 1) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 5.dp,
+                            bottom = if (group.activeCount > 0) 6.dp else 5.dp,
+                        )
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "$episodeCount",
+                        style = MaterialTheme.wbType.tabularSm.copy(
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (group.activeCount > 0) {
+                WbProgressBar(
+                    progress = group.aggregateFraction,
+                    height = 2.5.dp,
+                    flush = true,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(),
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = group.card.title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = tokens.colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = if (group.activeCount > 0) tokens.colors.accent else tokens.colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable { onDelete(deleteLabel) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = stringResource(R.string.downloads_delete_group),
+                tint = tokens.colors.textSecondary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
 private val WIDE_BREAKPOINT = 600.dp
-private const val DAY_MS = 86_400_000L

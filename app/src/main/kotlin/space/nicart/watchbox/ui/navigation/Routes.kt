@@ -2,18 +2,20 @@ package space.nicart.watchbox.ui.navigation
 
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartDisplay
-import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SmartDisplay
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.serialization.Serializable
 import space.nicart.watchbox.R
@@ -34,6 +36,41 @@ object Routes {
 
     @Serializable
     data object Tabs
+
+    /** Standalone search destination pushed from the Home top bar or person filmography fallback. */
+    @Serializable
+    data class Search(val initialQuery: String = "")
+
+    /** Director or cast member profile with TMDB/Wikipedia biography and related shows. */
+    @Serializable
+    data class Person(
+        val personId: Int = 0,
+        val name: String,
+        val role: String = "",
+        val profileUrl: String = "",
+        val sourceId: Long = 0L,
+    )
+
+    /** Production studio profile with TMDB company info and movies/series produced by it. */
+    @Serializable
+    data class Studio(
+        val studioId: Int = 0,
+        val name: String,
+        val logoUrl: String = "",
+        val sourceId: Long = 0L,
+    )
+
+    /** Per-country TMDB trending browser with Daily, Weekly, and Monthly tabs. */
+    @Serializable
+    data class CountryTrending(
+        val sourceId: Long,
+        val sourceName: String,
+        val initialCountryCode: String = "",
+    )
+
+    /** Standalone settings destination pushed from the My Space top bar / Home onboarding on phones. */
+    @Serializable
+    data object Settings
 
     /** Title detail page. */
     @Serializable
@@ -95,7 +132,8 @@ enum class AppTab(
     SHORT_REELS(R.string.nav_short_reels, Icons.Rounded.SmartDisplay, Icons.Outlined.SmartDisplay),
     SEARCH(R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search),
     BROWSE(R.string.nav_browse, Icons.Rounded.Explore, Icons.Outlined.Explore),
-    LIBRARY(R.string.nav_library, Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary),
+    HISTORY(R.string.nav_history, Icons.Rounded.History, Icons.Outlined.History),
+    LIBRARY(R.string.nav_library, Icons.Rounded.Bookmark, Icons.Outlined.BookmarkBorder),
 
     // A gear, not a person: this tab is labelled Settings and opens settings. The person
     // icon promised an account or profile, which the app has no concept of - there is no
@@ -105,6 +143,10 @@ enum class AppTab(
 
 fun appTabs(showShortReels: Boolean): List<AppTab> =
     AppTab.entries.filter { showShortReels || it != AppTab.SHORT_REELS }
+
+/** Docked 4-tab layout on phones; Search and Settings open from top-bar actions. */
+fun phoneTabs(): List<AppTab> =
+    listOf(AppTab.HOME, AppTab.BROWSE, AppTab.HISTORY, AppTab.LIBRARY)
 
 /** Null delegates Back on Home to Android so the activity can close normally. */
 fun AppTab.backDestination(): AppTab? = if (this == AppTab.HOME) null else AppTab.HOME

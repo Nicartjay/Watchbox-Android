@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Android 12+ always draws a system starting window before the first frame.
+      Using a transparent icon on the exact Cinema Dark canvas (#121216) removes
+      the duplicate static-icon splash so the app transitions seamlessly straight
+      into the custom WatchBox box-packing startup animation.
+    -->
+    <style name="Theme.WatchBox.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/wb_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_transparent</item>
+        <item name="windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+        <item name="postSplashScreenTheme">@style/Theme.WatchBox</item>
+        <item name="android:windowSplashScreenBackground">@color/wb_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
+    </style>
+</resources>

@@ -27,19 +27,45 @@ import kotlinx.coroutines.withContext
 import kotlin.random.Random
 import kotlinx.coroutines.withTimeout
 import space.nicart.watchbox.data.remote.ChainedRatingApi
+import space.nicart.watchbox.data.remote.DesktopBrowseApi
+import space.nicart.watchbox.data.remote.DesktopScheduleDay
+import space.nicart.watchbox.data.remote.DesktopScheduleSlot
+import space.nicart.watchbox.data.remote.MdbListMeta
 import space.nicart.watchbox.data.remote.NoRatings
 import space.nicart.watchbox.data.remote.NoTrailers
 import space.nicart.watchbox.data.remote.RatingProvider
 import space.nicart.watchbox.data.remote.Trailer
 import space.nicart.watchbox.data.remote.TrailerProvider
+import space.nicart.watchbox.data.remote.TmdbAnimeBrowseTab
+import space.nicart.watchbox.data.remote.TmdbAnimeSeason
 import space.nicart.watchbox.data.remote.TmdbApi
 import space.nicart.watchbox.data.remote.TmdbArtwork
+import space.nicart.watchbox.data.remote.TmdbBrowseMode
+import space.nicart.watchbox.data.remote.TmdbCatalogueItem
+import space.nicart.watchbox.data.remote.TmdbDiscoverFilters
 import space.nicart.watchbox.data.remote.TmdbExtras
 import space.nicart.watchbox.data.remote.TmdbEpisodeArt
+import space.nicart.watchbox.data.remote.TmdbGenreTile
+import space.nicart.watchbox.data.remote.TmdbMarkLogo
+import space.nicart.watchbox.data.remote.TmdbPersonCredit
+import space.nicart.watchbox.data.remote.TmdbPersonDetail
 import space.nicart.watchbox.data.remote.TmdbSuggestion
 import space.nicart.watchbox.data.remote.TmdbType
+import space.nicart.watchbox.data.remote.TrendingWindow
+import space.nicart.watchbox.data.remote.ItunesSoundtrackApi
+import space.nicart.watchbox.data.remote.OstTrack
+import space.nicart.watchbox.data.remote.SA_DEFAULT_BRANDS
+import space.nicart.watchbox.data.remote.SaBrandOption
+import space.nicart.watchbox.data.remote.StreamingAvailabilityApi
+import space.nicart.watchbox.data.remote.TmdbCountryOption
+import space.nicart.watchbox.data.remote.TmdbSearchPerson
+import space.nicart.watchbox.data.remote.TmdbStudioDetail
+import space.nicart.watchbox.data.remote.WikipediaPersonApi
+import space.nicart.watchbox.data.remote.orderedTrendingCountries
+import space.nicart.watchbox.data.remote.selectDailySpotlight
 import space.nicart.watchbox.extension.ExtensionManager
 import space.nicart.watchbox.extension.SourceCollection
+import space.nicart.watchbox.extension.findRentaroSource
 import space.nicart.watchbox.extension.loader.ExtensionLoader
 
 /**
@@ -70,6 +96,11 @@ class AnimeRepository(
      * answering only that class changes.
      */
     private val trailerProvider: TrailerProvider = NoTrailers,
+    private val wikipedia: WikipediaPersonApi? = null,
+    private val desktopBrowse: DesktopBrowseApi? = null,
+    private val soundtrackApi: ItunesSoundtrackApi? = null,
+    private val streamingAvailability: StreamingAvailabilityApi? = null,
+    private val streamingAvailabilityKey: suspend () -> String = { "" },
 ) {
     private val metadataPolicy = SourceMetadataPolicy(extensions::isShortReelsSource)
 
@@ -205,7 +236,7 @@ class AnimeRepository(
             cardBackdropUrl = art.cardBackdropUrl,
             logoUrl = art.logoUrl,
             tmdbPosterUrl = art.posterUrl,
-            heroPosterUrl = art.heroPosterUrl,
+            heroPosterUrl = art.heroPosterUrl ?: art.resolvedHdPosterUrl(),
             tmdbId = art.tmdbId,
             year = art.year,
             genres = art.genres,
@@ -475,15 +506,19 @@ class AnimeRepository(
      * one with no TMDB match at all - the caller shows the backdrop either way, so
      * there is nothing to distinguish.
      */
-    suspend fun trailer(detail: AnimeDetail): Trailer? {
+    suspend fun trailer(
+        detail: AnimeDetail,
+        excludedUrls: Set<String> = emptySet(),
+    ): Trailer? {
         val tmdbId = detail.tmdbId ?: return null
         return metadataPolicy.load(detail.sourceId, detail.sourceName, fallback = null) {
             withContext(Dispatchers.IO) {
                 guarded("trailer($tmdbId)") {
-                    trailerProvider.trailer(
+                    trailerProvider.trailerExcluding(
                         tmdbId = tmdbId,
                         imdbId = detail.imdbId,
                         isMovie = detail.isMovie,
+                        excludedUrls = excludedUrls,
                     )
                 }
             }
@@ -644,11 +679,14 @@ class AnimeRepository(
                 posterUrl = art?.posterUrl
                     ?: details.thumbnail_url?.takeIf { it.isNotBlank() },
                 backdropUrl = art?.backdropUrl,
+                heroPosterUrl = art?.heroPosterUrl ?: art?.resolvedHdPosterUrl(),
+                heroBackdropUrl = art?.heroBackdropUrl,
                 logoUrl = art?.logoUrl,
                 tmdbId = art?.tmdbId,
                 imdbId = art?.imdbId,
                 year = art?.year,
                 rating = art?.rating ?: 0.0,
+                ratingCount = art?.ratingCount ?: 0,
                 // Parsed rather than shown raw: sources pack studio, tags and cast
                 // into this field as markdown, which a Text composable renders
                 // verbatim - asterisks, brackets, URLs and all.
@@ -662,7 +700,7 @@ class AnimeRepository(
                     ?: art?.genres.orEmpty(),
                 status = AnimeStatus.from(details.status),
                 episodes = enrichedEpisodes,
-                studios = art?.studios.orEmpty().map { Studio(it.name, it.logoUrl) },
+                studios = art?.studios.orEmpty().map { Studio(it.name, it.logoUrl, it.id) },
             )
         }
     }
@@ -815,6 +853,774 @@ class AnimeRepository(
                 .filterNotNull()
                 .distinctBy { it.url }
                 .take(MAX_SUGGESTIONS)
+        }
+    }
+
+    // --------------------------------------------------- TMDB Exclusive Home
+
+    /** Payload for the WatchBox Desktop-style homepage backed by Rentaro. */
+    data class TmdbHomeSnapshot(
+        val spotlight: List<AnimeCard>,
+        val top10: List<AnimeCard>,
+        val countryCode: String,
+        val countryTrending: List<AnimeCard>,
+        val onAir: List<AnimeCard>,
+        val latest: List<AnimeCard>,
+        val animeSeason: TmdbAnimeSeason,
+        val anime: List<AnimeCard>,
+        val serviceItems: List<AnimeCard>,
+        val networkItems: List<AnimeCard>,
+        val topRated: List<AnimeCard>,
+        val markLogos: Map<String, TmdbMarkLogo>,
+        val usesStreamingAvailability: Boolean = false,
+        val saBrands: List<SaBrandOption> = emptyList(),
+        val activeSaBrandId: String = "",
+    )
+
+    /** One page of Popular Genre results (page-numbered for TMDB, cursor-paginated for Movie of the Night). */
+    data class GenrePageResult(
+        val items: List<AnimeCard>,
+        val nextCursor: String? = null,
+        val hasMore: Boolean = true,
+    )
+
+    suspend fun tmdbHomeSnapshot(
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+        serviceId: String,
+        networkId: String,
+        countryCode: String = "US",
+        region: String = "US",
+        saBrandId: String = "",
+    ): TmdbHomeSnapshot = withContext(Dispatchers.IO) {
+        val season = TmdbAnimeSeason.current()
+        val resolvedCountry = countryCode.trim().uppercase().takeIf { it.length == 2 } ?: "US"
+        val saApi = streamingAvailability
+        val saKey = runCatching { streamingAvailabilityKey().trim() }.getOrDefault("")
+        val useSa = saApi != null && saKey.isNotEmpty()
+
+        coroutineScope {
+            // When Movie of the Night API key is set, load the live `/v4/countries` brand list first
+            // so the unified brand row uses every service available to the API (zero TMDB catalog calls).
+            val saBrands = if (useSa) {
+                guarded("saCountries($resolvedCountry)") {
+                    saApi.countriesAndBrands(saKey, resolvedCountry).brands
+                }.orEmpty().ifEmpty { SA_DEFAULT_BRANDS }
+            } else {
+                emptyList()
+            }
+            val activeBrand = if (useSa) {
+                saBrands.firstOrNull { it.id == saBrandId } ?: saBrands.firstOrNull()
+            } else {
+                null
+            }
+
+            // TOP 10 on WatchBox always uses TMDB global weekly trending.
+            val top10Job = async {
+                guarded("tmdbTrending") { tmdb.trendingAllWeek() }.orEmpty()
+            }
+            val popularJob = async {
+                if (useSa) {
+                    guarded("saTrending($resolvedCountry)") {
+                        saApi.trendingWeekly(saKey, resolvedCountry)
+                    }.orEmpty()
+                } else {
+                    top10Job.await()
+                }
+            }
+            val countryJob = async {
+                if (useSa) {
+                    guarded("saCountryTrending($resolvedCountry)") {
+                        saApi.trendingByCountry(saKey, resolvedCountry, TrendingWindow.WEEKLY)
+                    }.orEmpty()
+                } else {
+                    guarded("tmdbCountryTrending($resolvedCountry)") {
+                        tmdb.trendingByCountry(resolvedCountry, TrendingWindow.WEEKLY)
+                    }.orEmpty()
+                }
+            }
+            val latestJob = async {
+                if (useSa) {
+                    guarded("saLatest($resolvedCountry)") {
+                        saApi.recentlyReleased(saKey, resolvedCountry)
+                    }.orEmpty()
+                } else {
+                    guarded("tmdbLatest") { tmdb.recentlyReleased() }.orEmpty()
+                }
+            }
+            val onAirJob = async {
+                if (useSa) {
+                    guarded("saOnAir($resolvedCountry)") {
+                        saApi.popularSeries(saKey, resolvedCountry)
+                    }.orEmpty()
+                } else {
+                    guarded("tmdbOnAir") { tmdb.tvOnTheAir() }.orEmpty()
+                }
+            }
+            val topRatedJob = async {
+                if (useSa) {
+                    guarded("saTopRated($resolvedCountry)") {
+                        saApi.topRatedMovies(saKey, resolvedCountry)
+                    }.orEmpty()
+                } else {
+                    guarded("tmdbTopRated") { tmdb.movieTopRated() }.orEmpty()
+                }
+            }
+            val animeJob = async {
+                guarded("tmdbAnimeSeason") {
+                    desktopBrowse?.animeBrowse(TmdbAnimeBrowseTab.Season(0), page = 1)
+                        ?: tmdb.animeBrowse(TmdbAnimeBrowseTab.Season(0), page = 1)
+                }.orEmpty()
+            }
+            val serviceJob = async {
+                if (useSa) {
+                    val brand = activeBrand
+                    if (brand != null) {
+                        guarded("saBrand(${brand.id}/${brand.countryCode})") {
+                            saApi.brandCatalog(saKey, brand.id, brand.countryCode)
+                        }.orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                } else {
+                    guarded("tmdbService($serviceId)") {
+                        tmdb.discoverByWatchProvider(serviceId, region = region)
+                    }.orEmpty()
+                }
+            }
+            val networkJob = async {
+                // Combined into the single Movie of the Night brand row when key is set.
+                if (useSa) {
+                    emptyList()
+                } else {
+                    guarded("tmdbNetwork($networkId)") {
+                        tmdb.discoverByNetwork(networkId)
+                    }.orEmpty()
+                }
+            }
+            val marksJob = async {
+                guarded("tmdbMarkLogos") { tmdb.fetchMarkLogos() }.orEmpty()
+            }
+
+            val top10Raw = top10Job.await()
+            val popular = popularJob.await()
+            val latest = latestJob.await()
+            val animeRaw = animeJob.await()
+            val serviceRaw = serviceJob.await()
+            val networkRaw = networkJob.await()
+            val topRatedRaw = topRatedJob.await()
+            val spotlightRaw = selectDailySpotlight(popular, latest, limit = 6)
+
+            // Fetch transparent title logos upfront for hero spotlight, TOP #1, and first visible cards.
+            val heroLogoTargets = (spotlightRaw + top10Raw.take(1) + serviceRaw.take(1))
+                .distinctBy { it.tmdbId to it.type }
+            val heroKeys = heroLogoTargets.mapTo(HashSet()) { it.tmdbId to it.type }
+            val rowLogoTargets = (
+                animeRaw.take(6) +
+                    serviceRaw.take(6) +
+                    networkRaw.take(6) +
+                    topRatedRaw.take(6)
+                ).distinctBy { it.tmdbId to it.type }
+                .filterNot { (it.tmdbId to it.type) in heroKeys }
+
+            val logoGate = Semaphore(10)
+            val heroLogosJob = heroLogoTargets.map { item ->
+                async {
+                    logoGate.withPermit {
+                        val logo = guarded("tmdbLogo(${item.tmdbId})") {
+                            tmdb.titleLogo(item.tmdbId, item.type)
+                        }
+                        (item.tmdbId to item.type) to logo
+                    }
+                }
+            }
+            val rowLogosJob = rowLogoTargets.map { item ->
+                async {
+                    logoGate.withPermit {
+                        val logo = guarded("tmdbCardLogo(${item.tmdbId})") {
+                            tmdb.titleLogo(item.tmdbId, item.type, size = "w300")
+                        }
+                        (item.tmdbId to item.type) to logo
+                    }
+                }
+            }
+            val logosByKey = (heroLogosJob + rowLogosJob).awaitAll().toMap()
+
+            fun TmdbCatalogueItem.toRentaroCard(): AnimeCard = AnimeCard(
+                sourceId = rentaroSourceId,
+                url = rentaroUrl,
+                title = title,
+                posterUrl = posterUrl,
+                sourceName = rentaroSourceName,
+                backdropUrl = backdropUrl,
+                heroBackdropUrl = heroBackdropUrl,
+                cardBackdropUrl = cardBackdropUrl,
+                logoUrl = logosByKey[tmdbId to type],
+                tmdbPosterUrl = posterUrl,
+                heroPosterUrl = hdPosterUrl,
+                tmdbId = tmdbId,
+                year = year,
+                genres = genres,
+                rating = rating,
+                overview = overview,
+                isMovie = isMovie,
+            )
+
+            val resolvedMarks = marksJob.await()
+            // Keep only Movie of the Night brands that actually have an icon/wordmark logo.
+            val iconOnlySaBrands = if (useSa && resolvedMarks.isNotEmpty()) {
+                saBrands.filter { "sa:${it.id}" in resolvedMarks }.ifEmpty { saBrands }
+            } else {
+                saBrands
+            }
+            val resolvedActiveBrandId = if (useSa) {
+                iconOnlySaBrands.firstOrNull { it.id == activeBrand?.id }?.id
+                    ?: iconOnlySaBrands.firstOrNull()?.id.orEmpty()
+            } else {
+                ""
+            }
+
+            TmdbHomeSnapshot(
+                spotlight = spotlightRaw.map { it.toRentaroCard() },
+                top10 = top10Raw.take(10).map { it.toRentaroCard() },
+                countryCode = resolvedCountry,
+                countryTrending = countryJob.await().map { it.toRentaroCard() },
+                onAir = onAirJob.await().map { it.toRentaroCard() },
+                latest = latest.map { it.toRentaroCard() },
+                animeSeason = season,
+                anime = animeRaw.map { it.toRentaroCard() },
+                serviceItems = serviceRaw.map { it.toRentaroCard() },
+                networkItems = networkRaw.map { it.toRentaroCard() },
+                topRated = topRatedRaw.map { it.toRentaroCard() },
+                markLogos = resolvedMarks,
+                usesStreamingAvailability = useSa,
+                saBrands = iconOnlySaBrands,
+                activeSaBrandId = resolvedActiveBrandId,
+            )
+        }
+    }
+
+    /** Returns the Top 20 countries list (filtered strictly to Movie of the Night countries when key is set). */
+    suspend fun trendingCountries(currentCountryCode: String): List<TmdbCountryOption> =
+        withContext(Dispatchers.IO) {
+            val saApi = streamingAvailability
+            val saKey = runCatching { streamingAvailabilityKey().trim() }.getOrDefault("")
+            if (saApi != null && saKey.isNotEmpty()) {
+                guarded("saSupportedCountries($currentCountryCode)") {
+                    saApi.supportedTopCountries(saKey, currentCountryCode)
+                }.orEmpty().ifEmpty { orderedTrendingCountries(currentCountryCode) }
+            } else {
+                orderedTrendingCountries(currentCountryCode)
+            }
+        }
+
+    suspend fun tmdbTrendingByCountry(
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+        countryCode: String,
+        window: TrendingWindow,
+    ): List<AnimeCard> = withContext(Dispatchers.IO) {
+        val saApi = streamingAvailability
+        val saKey = runCatching { streamingAvailabilityKey().trim() }.getOrDefault("")
+        val raw = if (saApi != null && saKey.isNotEmpty()) {
+            guarded("saCountry($countryCode/${window.name})") {
+                saApi.trendingByCountry(saKey, countryCode, window)
+            }.orEmpty()
+        } else {
+            guarded("tmdbCountry($countryCode/${window.name})") {
+                tmdb.trendingByCountry(countryCode, window)
+            }.orEmpty()
+        }
+        raw.map { it.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName) }
+    }
+
+    /**
+     * Fetches ONLY the daily spotlight hero picks + their title logos, used when the weekly
+     * homepage rows are still fresh (< 7 days) and only the hero needs its daily (24h) refresh.
+     */
+    suspend fun tmdbHeroSpotlight(
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+        countryCode: String = "US",
+    ): List<AnimeCard> = withContext(Dispatchers.IO) {
+        val saApi = streamingAvailability
+        val saKey = runCatching { streamingAvailabilityKey().trim() }.getOrDefault("")
+        val useSa = saApi != null && saKey.isNotEmpty()
+        coroutineScope {
+            val popularJob = async {
+                if (useSa) {
+                    guarded("saHeroTrending") { saApi.trendingWeekly(saKey, countryCode) }.orEmpty()
+                } else {
+                    guarded("tmdbHeroTrending") { tmdb.trendingAllWeek() }.orEmpty()
+                }
+            }
+            val latestJob = async {
+                if (useSa) {
+                    guarded("saHeroLatest") { saApi.recentlyReleased(saKey, countryCode) }.orEmpty()
+                } else {
+                    guarded("tmdbHeroLatest") { tmdb.recentlyReleased() }.orEmpty()
+                }
+            }
+            val spotlightRaw = selectDailySpotlight(popularJob.await(), latestJob.await(), limit = 6)
+            val logosByKey = spotlightRaw.map { item ->
+                async {
+                    val logo = guarded("tmdbHeroLogo(${item.tmdbId})") {
+                        tmdb.titleLogo(item.tmdbId, item.type)
+                    }
+                    (item.tmdbId to item.type) to logo
+                }
+            }.awaitAll().toMap()
+
+            spotlightRaw.map { item ->
+                item.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName).copy(
+                    logoUrl = logosByKey[item.tmdbId to item.type],
+                )
+            }
+        }
+    }
+
+    /** Pure Movie of the Night brand Top 10 / catalog row for the unified homepage brand bar. */
+    suspend fun saBrandRow(
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+        brand: SaBrandOption,
+    ): List<AnimeCard> = withContext(Dispatchers.IO) {
+        val saApi = streamingAvailability ?: return@withContext emptyList()
+        val saKey = runCatching { streamingAvailabilityKey().trim() }.getOrDefault("")
+        if (saKey.isEmpty()) return@withContext emptyList()
+        val raw = guarded("saBrand(${brand.id}/${brand.countryCode})") {
+            saApi.brandCatalog(saKey, brand.id, brand.countryCode)
+        }.orEmpty()
+        raw.map { it.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName) }
+    }
+
+    suspend fun tmdbServiceRow(
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+        providerId: String,
+        region: String = "US",
+    ): List<AnimeCard> = withContext(Dispatchers.IO) {
+        guarded("tmdbService($providerId)") {
+            tmdb.discoverByWatchProvider(providerId, region = region)
+        }.orEmpty().map { it.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName) }
+    }
+
+    suspend fun tmdbNetworkRow(
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+        networkId: String,
+    ): List<AnimeCard> = withContext(Dispatchers.IO) {
+        guarded("tmdbNetwork($networkId)") {
+            tmdb.discoverByNetwork(networkId)
+        }.orEmpty().map { it.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName) }
+    }
+
+    suspend fun tmdbGenreRowPage(
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+        genre: TmdbGenreTile,
+        page: Int = 1,
+        cursor: String? = null,
+        countryCode: String = "US",
+    ): GenrePageResult = withContext(Dispatchers.IO) {
+        val saApi = streamingAvailability
+        val saKey = runCatching { streamingAvailabilityKey().trim() }.getOrDefault("")
+        if (saApi != null && saKey.isNotEmpty()) {
+            val result = guarded("saGenre(${genre.name}/$countryCode)") {
+                saApi.genreCatalogPage(saKey, genre, countryCode, cursor)
+            }
+            val cards = result?.items.orEmpty().map { it.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName) }
+            GenrePageResult(
+                items = cards,
+                nextCursor = result?.nextCursor,
+                hasMore = result?.hasMore == true && !result.nextCursor.isNullOrBlank(),
+            )
+        } else {
+            val raw = guarded("tmdbGenre(${genre.name},p$page)") {
+                tmdb.discoverByGenre(genre, page = page)
+            }.orEmpty()
+            val cards = raw.map { it.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName) }
+            GenrePageResult(
+                items = cards,
+                nextCursor = null,
+                hasMore = cards.isNotEmpty(),
+            )
+        }
+    }
+
+    /**
+     * Loads WatchBox Desktop-style Shorts rows & spotlight picks directly from installed
+     * Short Reels extensions (no TMDB matching overhead).
+     */
+    suspend fun shortsFeed(): Result<List<AnimeRow>> = runCatching {
+        val sources = extensions.catalogueSources(SourceCollection.SHORT_REELS)
+        if (sources.isEmpty()) error(NO_SOURCES)
+
+        withContext(Dispatchers.IO) {
+            val rows = coroutineScope {
+                sources.take(MAX_ROWS).map { source ->
+                    async {
+                        val latest = if (runCatching { source.supportsLatest }.getOrDefault(false)) {
+                            runCatching {
+                                withTimeout(10_000L) { source.getLatestUpdates(1) }
+                            }.getOrNull()?.animes.orEmpty()
+                        } else {
+                            emptyList()
+                        }
+                        val popular = runCatching {
+                            withTimeout(10_000L) { source.getPopularAnime(1) }
+                        }.getOrNull()?.animes.orEmpty()
+
+                        val merged = (latest + popular)
+                            .distinctBy { it.url }
+                            .take(30)
+                            .map { item ->
+                                AnimeCard(
+                                    sourceId = source.id,
+                                    url = item.url,
+                                    title = item.title,
+                                    posterUrl = item.thumbnail_url,
+                                    sourceName = source.name,
+                                )
+                            }
+                        if (merged.isEmpty()) null else AnimeRow(
+                            sourceId = source.id,
+                            sourceName = source.name,
+                            title = source.name,
+                            items = merged,
+                            isLatest = latest.isNotEmpty(),
+                        )
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            rows
+        }
+    }
+
+    /** Paginated Browse query using WatchBox Desktop's exact upstream APIs (TMDB, AniList, Jikan). */
+    suspend fun tmdbBrowsePage(
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+        mode: TmdbBrowseMode,
+        animeTab: TmdbAnimeBrowseTab,
+        filters: TmdbDiscoverFilters,
+        page: Int = 1,
+    ): List<AnimeCard> = withContext(Dispatchers.IO) {
+        val raw = when (mode) {
+            TmdbBrowseMode.POPULAR -> guarded("tmdbBrowsePopular(p$page)") {
+                tmdb.trendingAllWeek(page = page)
+            }
+            TmdbBrowseMode.LATEST -> guarded("tmdbBrowseLatest(p$page)") {
+                tmdb.recentlyReleased(page = page)
+            }
+            TmdbBrowseMode.ANIME -> guarded("tmdbBrowseAnime($animeTab,p$page)") {
+                desktopBrowse?.animeBrowse(animeTab, page = page)
+                    ?: tmdb.animeBrowse(animeTab, page = page)
+            }
+            TmdbBrowseMode.LISTS -> emptyList()
+            TmdbBrowseMode.DISCOVER -> guarded("tmdbBrowseDiscover(p$page)") {
+                tmdb.discoverBrowse(filters, page = page)
+            }
+        }.orEmpty()
+        raw.map { it.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName) }
+    }
+
+    /** Loads the Simkl (with Jikan fallback) anime airing calendar grouped by device local day. */
+    suspend fun animeScheduleDays(): List<DesktopScheduleDay> = withContext(Dispatchers.IO) {
+        val api = desktopBrowse ?: return@withContext emptyList()
+        guarded("desktopAnimeScheduleDays") {
+            api.animeScheduleDays()
+        }.orEmpty()
+    }
+
+    /** Resolves one day's Simkl/Jikan schedule slots against TMDB so every entry opens Detail/Player. */
+    suspend fun tmdbScheduleDayCards(
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+        slots: List<DesktopScheduleSlot>,
+    ): List<Pair<DesktopScheduleSlot, AnimeCard>> = withContext(Dispatchers.IO) {
+        val api = desktopBrowse ?: return@withContext emptyList()
+        guarded("desktopScheduleDayCards(${slots.size})") {
+            api.resolveScheduleDay(slots)
+        }.orEmpty().map { resolved ->
+            resolved.slot to resolved.item.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName)
+        }
+    }
+
+    /** Loads curated & personal lists from MDBList (`remote/mdblist.rs`). */
+    suspend fun mdbLists(apiKey: String): Result<List<MdbListMeta>> = withContext(Dispatchers.IO) {
+        val api = desktopBrowse ?: return@withContext Result.failure(IllegalStateException("MDBList unavailable"))
+        api.mdbLists(apiKey)
+    }
+
+    /** Loads TMDB-resolved cards for one MDBList list ID. */
+    suspend fun mdbListItems(
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+        listId: Long,
+        apiKey: String,
+        limit: Int = 14,
+    ): Result<List<AnimeCard>> = withContext(Dispatchers.IO) {
+        val api = desktopBrowse ?: return@withContext Result.failure(IllegalStateException("MDBList unavailable"))
+        api.mdbListItems(listId = listId, apiKey = apiKey, limit = limit).map { items ->
+            items.map { it.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName) }
+        }
+    }
+
+    suspend fun tmdbCardLogo(tmdbId: Int, isMovie: Boolean): String? = withContext(Dispatchers.IO) {
+        guarded("tmdbCardLogo($tmdbId)") {
+            tmdb.titleLogo(tmdbId, if (isMovie) TmdbType.MOVIE else TmdbType.TV, size = "w300")
+        }
+    }
+
+    private fun TmdbCatalogueItem.toRentaroAnimeCard(
+        sourceId: Long,
+        sourceName: String,
+    ): AnimeCard = AnimeCard(
+        sourceId = sourceId,
+        url = rentaroUrl,
+        title = title,
+        posterUrl = posterUrl,
+        sourceName = sourceName,
+        backdropUrl = backdropUrl,
+        heroBackdropUrl = heroBackdropUrl,
+        cardBackdropUrl = cardBackdropUrl,
+        tmdbPosterUrl = posterUrl,
+        heroPosterUrl = hdPosterUrl,
+        tmdbId = tmdbId,
+        year = year,
+        genres = genres,
+        rating = rating,
+        overview = overview,
+        isMovie = isMovie,
+    )
+
+    /**
+     * Fetches a director's or cast member's profile and filmography from TMDB, falling back
+     * to Wikipedia whenever TMDB lacks a biography or has no entry for the person.
+     */
+    suspend fun personDetails(
+        personId: Int,
+        name: String,
+        fallbackRole: String = "",
+        fallbackProfileUrl: String? = null,
+    ): TmdbPersonDetail? = withContext(Dispatchers.IO) {
+        val tmdbPerson = guarded("tmdbPerson($personId/$name)") {
+            tmdb.personDetails(personId, name)
+        }
+
+        val needsWikipedia = tmdbPerson == null || tmdbPerson.biography.isBlank()
+        val wikiSummary = if (needsWikipedia && wikipedia != null) {
+            guarded("wikiPerson($name)") {
+                wikipedia.lookup(tmdbPerson?.name?.ifBlank { name } ?: name)
+            }
+        } else {
+            null
+        }
+
+        when {
+            tmdbPerson != null -> {
+                val mergedBio = tmdbPerson.biography.ifBlank { wikiSummary?.extract.orEmpty() }
+                val sourceLabel = when {
+                    tmdbPerson.biography.isNotBlank() -> "TMDB"
+                    wikiSummary != null -> "TMDB · Wikipedia"
+                    else -> "TMDB"
+                }
+                tmdbPerson.copy(
+                    biography = mergedBio,
+                    knownForDepartment = tmdbPerson.knownForDepartment.ifBlank { fallbackRole },
+                    profileUrl = tmdbPerson.profileUrl
+                        ?: wikiSummary?.thumbnailUrl
+                        ?: fallbackProfileUrl?.takeIf { it.isNotBlank() },
+                    sourceLabel = sourceLabel,
+                    wikipediaUrl = wikiSummary?.pageUrl,
+                )
+            }
+
+            wikiSummary != null -> TmdbPersonDetail(
+                id = personId,
+                name = wikiSummary.title.ifBlank { name },
+                biography = wikiSummary.extract,
+                knownForDepartment = fallbackRole.ifBlank { wikiSummary.description },
+                profileUrl = wikiSummary.thumbnailUrl ?: fallbackProfileUrl?.takeIf { it.isNotBlank() },
+                sourceLabel = "Wikipedia",
+                wikipediaUrl = wikiSummary.pageUrl,
+                credits = emptyList(),
+            )
+
+            else -> null
+        }
+    }
+
+    /**
+     * Fetches a production studio's profile and filmography from TMDB, falling back to
+     * Wikipedia when TMDB lacks a description.
+     */
+    suspend fun studioDetails(
+        studioId: Int,
+        name: String,
+        fallbackLogoUrl: String? = null,
+    ): TmdbStudioDetail? = withContext(Dispatchers.IO) {
+        val tmdbStudio = guarded("tmdbStudio($studioId/$name)") {
+            tmdb.studioDetails(studioId, name)
+        }
+
+        val needsWikipedia = tmdbStudio == null || tmdbStudio.description.isBlank()
+        val wikiSummary = if (needsWikipedia && wikipedia != null) {
+            guarded("wikiStudio($name)") {
+                wikipedia.lookup(tmdbStudio?.name?.ifBlank { name } ?: name)
+            }
+        } else {
+            null
+        }
+
+        when {
+            tmdbStudio != null -> {
+                val mergedDescription = tmdbStudio.description.ifBlank { wikiSummary?.extract.orEmpty() }
+                val sourceLabel = when {
+                    tmdbStudio.description.isNotBlank() -> "TMDB"
+                    wikiSummary != null -> "TMDB · Wikipedia"
+                    else -> "TMDB"
+                }
+                tmdbStudio.copy(
+                    description = mergedDescription,
+                    logoUrl = tmdbStudio.logoUrl ?: fallbackLogoUrl?.takeIf { it.isNotBlank() },
+                    sourceLabel = sourceLabel,
+                    wikipediaUrl = wikiSummary?.pageUrl,
+                )
+            }
+
+            wikiSummary != null -> TmdbStudioDetail(
+                id = studioId,
+                name = wikiSummary.title.ifBlank { name },
+                description = wikiSummary.extract,
+                logoUrl = fallbackLogoUrl?.takeIf { it.isNotBlank() },
+                sourceLabel = "Wikipedia",
+                wikipediaUrl = wikiSummary.pageUrl,
+                credits = emptyList(),
+            )
+
+            else -> null
+        }
+    }
+
+    /**
+     * Fetches up to 8 Official Soundtrack / OST 30-second audio previews for [title] using
+     * WatchBox Desktop's iTunes Search API pipeline.
+     */
+    suspend fun soundtrack(title: String): List<OstTrack> = withContext(Dispatchers.IO) {
+        val api = soundtrackApi ?: return@withContext emptyList()
+        guarded("soundtrack($title)") { api.soundtrack(title) }.orEmpty()
+    }
+
+    /**
+     * Resolves cached TMDB logo & backdrop artwork for a Continue Watching spotlight banner.
+     * Prefers an exact TMDB ID from `/movie/{id}` or `/tv/{id}` URLs before falling back to title lookup.
+     */
+    suspend fun continueBannerArtwork(
+        animeUrl: String,
+        title: String,
+        sourceId: Long,
+        sourceName: String,
+    ): ContinueBannerArtwork? = withContext(Dispatchers.IO) {
+        if (isShortReelsSource(sourceId, sourceName)) return@withContext null
+        val tmdbMatch = TMDB_URL_PATH_REGEX.find(animeUrl)
+        val artwork = if (tmdbMatch != null) {
+            val type = if (tmdbMatch.groupValues[1].equals("movie", ignoreCase = true)) {
+                TmdbType.MOVIE
+            } else {
+                TmdbType.TV
+            }
+            val id = tmdbMatch.groupValues[2].toIntOrNull() ?: 0
+            guarded("continueBannerById($id)") { tmdb.lookupById(id, type) }
+        } else {
+            guarded("continueBannerLookup($title)") { tmdb.lookup(title) }
+        } ?: return@withContext null
+
+        ContinueBannerArtwork(
+            logoUrl = artwork.logoUrl,
+            backdropUrl = artwork.cardBackdropUrl ?: artwork.backdropUrl,
+        )
+    }
+
+    /**
+     * Combined TMDB search (Movies, TV Shows, and People) for TMDB-exclusive search mode.
+     * Movies and TV shows are converted directly into playable Rentaro [AnimeCard]s.
+     */
+    suspend fun tmdbSearch(
+        query: String,
+        rentaroSourceId: Long,
+        rentaroSourceName: String,
+    ): TmdbSearchBundle = withContext(Dispatchers.IO) {
+        val raw = guarded("tmdbSearch($query)") { tmdb.searchMultiAndPeople(query) }
+            ?: return@withContext TmdbSearchBundle()
+        TmdbSearchBundle(
+            movies = raw.movies.map { it.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName) },
+            tv = raw.tv.map { it.toRentaroAnimeCard(rentaroSourceId, rentaroSourceName) },
+            people = raw.people,
+        )
+    }
+
+    /**
+     * Attempts to resolve a person's or studio's TMDB credit to a playable entry in the user's
+     * installed sources, opening directly on Rentaro when it is the preferred source and
+     * falling back to probing other standard sources.
+     */
+    suspend fun resolvePersonCredit(
+        credit: TmdbPersonCredit,
+        preferredSourceId: Long = 0L,
+    ): AnimeCard? = withContext(Dispatchers.IO) {
+        val rentaro = findRentaroSource(extensions.installed.value)
+        if (rentaro != null && (preferredSourceId == rentaro.sourceId || preferredSourceId == 0L)) {
+            val typePath = if (credit.isMovie) "movie" else "tv"
+            return@withContext AnimeCard(
+                sourceId = rentaro.sourceId,
+                url = "/$typePath/${credit.tmdbId}",
+                title = credit.title,
+                posterUrl = credit.posterUrl,
+                backdropUrl = credit.backdropUrl,
+                sourceName = rentaro.sourceName,
+                tmdbId = credit.tmdbId,
+                year = credit.year,
+                rating = credit.rating,
+                isMovie = credit.isMovie,
+            )
+        }
+
+        val suggestion = TmdbSuggestion(
+            tmdbId = credit.tmdbId,
+            title = credit.title,
+            posterUrl = credit.posterUrl,
+            backdropUrl = credit.backdropUrl,
+            year = credit.year,
+            isMovie = credit.isMovie,
+        )
+
+        if (preferredSourceId != 0L) {
+            extensions.catalogueSourceById(preferredSourceId)?.let { preferred ->
+                suggestion.resolveOn(preferred, excluding = "")?.let { card ->
+                    return@withContext card.copy(
+                        rating = if (card.rating > 0.0) card.rating else credit.rating,
+                    )
+                }
+            }
+        }
+
+        val others = extensions.catalogueSources(SourceCollection.STANDARD)
+            .filter { it.id != preferredSourceId }
+            .take(5)
+        if (others.isEmpty()) return@withContext null
+
+        coroutineScope {
+            others
+                .map { source -> async { suggestion.resolveOn(source, excluding = "") } }
+                .awaitAll()
+                .firstOrNull { it != null }
+                ?.let { card ->
+                    card.copy(
+                        rating = if (card.rating > 0.0) card.rating else credit.rating,
+                    )
+                }
         }
     }
 
@@ -1137,6 +1943,9 @@ class AnimeRepository(
 
         /** Length of the spotlight's shuffle window. */
         const val MILLIS_PER_DAY = 24L * 60 * 60 * 1000
+
+        /** Matches TMDB-backed Rentaro URLs such as `/movie/157336` or `/tv/1396`. */
+        val TMDB_URL_PATH_REGEX = Regex("""/(movie|tv)/(\d+)""", RegexOption.IGNORE_CASE)
     }
 }
 

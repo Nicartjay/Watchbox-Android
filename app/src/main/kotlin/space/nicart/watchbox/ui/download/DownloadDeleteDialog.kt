@@ -1,5 +1,8 @@
 package space.nicart.watchbox.ui.download
 
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -238,28 +241,30 @@ private fun DialogButton(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     Row(
         modifier = Modifier
             // Before clip, or the focus stroke is trimmed at the button's edge.
-            .adaptiveFocus(interaction, RoundedCornerShape(12.dp), scale = false)
-            .clip(RoundedCornerShape(12.dp))
+            .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
+            .clip(shape)
             .background(
-                if (emphasised) tokens.colors.textPrimary else tokens.colors.surface,
+                if (emphasised) tokens.colors.heroPrimaryCta else tokens.colors.surfaceContainerHigh,
             )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            color = if (emphasised) tokens.colors.background else tokens.colors.textPrimary,
+            color = if (emphasised) tokens.colors.heroOnPrimaryCta else tokens.colors.textPrimary,
         )
     }
 }

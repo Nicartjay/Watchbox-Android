@@ -1,5 +1,9 @@
 package space.nicart.watchbox.ui.tv
 
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.LiquidGlassSurface
+import space.nicart.watchbox.core.ui.WbTokens
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -167,7 +172,7 @@ fun TvSourcePickerPanel(
     val tokens = MaterialTheme.wb
     val panelFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
-    val drawerShape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
+    val drawerShape = RoundedCornerShape(WbTokens.Radius.sheet)
 
     // Closes the drawer instead of leaving the app. The picker opens from the rail on
     // the root Tabs destination, where nothing is left to pop, so an unhandled Back
@@ -213,26 +218,31 @@ fun TvSourcePickerPanel(
             enter = slideInHorizontally(tween(250)) { it },
             exit = slideOutHorizontally(tween(200)) { it },
         ) {
-            Column(
+            LiquidGlassSurface(
+                shape = drawerShape,
+                variant = GlassVariant.Regular,
+                contentAlignment = Alignment.TopStart,
                 modifier = Modifier
+                    .padding(top = 16.dp, bottom = 16.dp, end = 16.dp)
                     .width(420.dp)
-                    .fillMaxSize()
-                    .clip(drawerShape)
-                    .background(tokens.colors.surfaceElevated)
-                    .border(1.dp, tokens.colors.borderSubtle, drawerShape)
-                    // Keeps D-pad focus inside the drawer: the rail behind is still laid
-                    // out and focusable, so without this Up and Down drive the hidden
-                    // tabs and the picker can never be reached with a remote.
-                    .focusRequester(panelFocus)
-                    // Cancels focus exit outright: a remote has no pointer to dismiss
-                    // with, so focus escaping the drawer leaves no way back into it.
-                    // Back closes it instead.
-                    .focusProperties { exit = { FocusRequester.Cancel } }
-                    .focusGroup()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(24.dp),
+                    .fillMaxHeight(),
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // Keeps D-pad focus inside the drawer: the rail behind is still laid
+                        // out and focusable, so without this Up and Down drive the hidden
+                        // tabs and the picker can never be reached with a remote.
+                        .focusRequester(panelFocus)
+                        // Cancels focus exit outright: a remote has no pointer to dismiss
+                        // with, so focus escaping the drawer leaves no way back into it.
+                        // Back closes it instead.
+                        .focusProperties { exit = { FocusRequester.Cancel } }
+                        .focusGroup()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(24.dp),
+                ) {
                 Text(
                     text = stringResource(R.string.tv_source_picker_title),
                     style = MaterialTheme.typography.titleLarge,
@@ -273,6 +283,7 @@ fun TvSourcePickerPanel(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -285,8 +296,8 @@ private fun TvSourceRow(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val rowShape = RoundedCornerShape(12.dp)
-    val iconShape = RoundedCornerShape(8.dp)
+    val rowShape = RoundedCornerShape(14.dp)
+    val iconShape = RoundedCornerShape(10.dp)
 
     Row(
         modifier = Modifier
@@ -296,22 +307,13 @@ private fun TvSourceRow(
             .clip(rowShape)
             .background(
                 if (isSelected) {
-                    tokens.colors.accent.copy(alpha = 0.16f)
-                } else {
-                    tokens.colors.surfaceCard
-                },
-            )
-            .border(
-                width = 1.dp,
-                color = if (isSelected) {
-                    tokens.colors.accent.copy(alpha = 0.45f)
+                    tokens.colors.accent.copy(alpha = 0.20f)
                 } else {
                     tokens.colors.borderSubtle
                 },
-                shape = rowShape,
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -319,8 +321,7 @@ private fun TvSourceRow(
             modifier = Modifier
                 .size(34.dp)
                 .clip(iconShape)
-                .background(tokens.colors.surfaceElevated)
-                .border(1.dp, tokens.colors.borderSubtle, iconShape),
+                .background(tokens.colors.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
             ExtensionIconSlot(

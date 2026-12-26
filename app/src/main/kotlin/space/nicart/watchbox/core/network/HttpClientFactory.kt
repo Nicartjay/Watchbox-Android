@@ -77,4 +77,36 @@ object HttpClientFactory {
         }
     }
 
+    /**
+     * Fast fail-over HTTP client for hero trailers: tight connect/read/request timeouts and
+     * zero automatic retries so a hung primary provider immediately yields to the fallback
+     * instead of stalling for 50–96 seconds.
+     */
+    fun createTrailerClient(): HttpClient = HttpClient(OkHttp) {
+        expectSuccess = false
+
+        engine {
+            config {
+                retryOnConnectionFailure(false)
+                connectTimeout(4, TimeUnit.SECONDS)
+                readTimeout(5, TimeUnit.SECONDS)
+                callTimeout(6, TimeUnit.SECONDS)
+                followRedirects(true)
+            }
+        }
+
+        install(ContentNegotiation) { json(json) }
+
+        install(HttpTimeout) {
+            requestTimeoutMillis = 5_500
+            connectTimeoutMillis = 4_000
+            socketTimeoutMillis = 5_000
+        }
+
+        defaultRequest {
+            header("Accept", "application/json")
+            header("User-Agent", USER_AGENT)
+        }
+    }
+
 }

@@ -1,10 +1,11 @@
 package space.nicart.watchbox.ui.detail
 
+import androidx.compose.foundation.layout.fillMaxSize
+
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -12,41 +13,51 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CheckCircleOutline
-import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,23 +76,35 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import coil.compose.AsyncImage
-import coil.request.CachePolicy
-import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.media3.common.util.UnstableApi
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.ui.LocalReduceMotion
+import space.nicart.watchbox.core.ui.ScrollEdge
+import space.nicart.watchbox.core.ui.WbMotion
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.cinemaPressScale
+import space.nicart.watchbox.core.ui.cinemaSharedElement
+import space.nicart.watchbox.core.ui.liquidGlass
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
+import space.nicart.watchbox.core.ui.scrollEdgeScrim
 import space.nicart.watchbox.core.ui.wb
+import space.nicart.watchbox.core.ui.wbType
 import space.nicart.watchbox.data.remote.ExternalRating
+import space.nicart.watchbox.data.remote.TmdbPerson
 import space.nicart.watchbox.data.remote.TomatoState
 import space.nicart.watchbox.data.remote.Trailer
 import space.nicart.watchbox.domain.AnimeDetail
@@ -89,26 +112,22 @@ import space.nicart.watchbox.domain.Studio
 import space.nicart.watchbox.ui.components.WbAsyncImage
 import space.nicart.watchbox.ui.components.WbBackButton
 import space.nicart.watchbox.ui.components.WbOverlayButtonSize
+import space.nicart.watchbox.ui.components.WbPillButton
 import space.nicart.watchbox.ui.components.openInBrowser
 import space.nicart.watchbox.ui.extensions.ExtensionIcon
 
 /**
- * Detail-screen building blocks — cinema-grade soft-rounded rectangle aesthetic.
- */
-
-/**
- * Hero height: phones use portrait proportions (`width * 1.33`, clamped 420..760dp);
- * unfolded foldables (>= 600dp) and tablets switch to balanced wide backdrop proportions.
+ * Detail-screen building blocks in the Hybrid Cinema Glass language.
  */
 fun detailHeroHeight(maxWidth: Dp, isTablet: Boolean): Dp = if (isTablet || maxWidth >= 600.dp) {
     (maxWidth.value * 0.48f).dp.coerceIn(340.dp, 460.dp)
 } else {
-    (maxWidth.value * 1.33f).dp.coerceIn(420.dp, 760.dp)
+    (maxWidth.value * 1.24f).dp.coerceIn(420.dp, 680.dp)
 }
 
 /**
- * Stacked cinema hero for phones and unfolded medium screens: full-bleed parallax
- * artwork/trailer, top & bottom vignettes, logo/title, and frosted genre tags.
+ * Stacked cinema hero for phones and medium unfolded screens: full-bleed parallax artwork /
+ * trailer, API 33+ anti-banding grain, scroll-morphing logo, and clean dot-separated eyebrow line.
  */
 @UnstableApi
 @Composable
@@ -119,15 +138,23 @@ fun DetailHero(
     isTablet: Boolean,
     contentMaxWidth: Dp,
     modifier: Modifier = Modifier,
+    artworkUrl: String? = detail.portraitHeroImage,
     trailer: Trailer? = null,
     trailerMuted: Boolean = true,
+    cinemaMode: Boolean = false,
+    onExitCinemaMode: () -> Unit = {},
     onTrailerFirstFrame: () -> Unit = {},
+    onTrailerPlaybackError: (String) -> Unit = {},
+    inWatchlist: Boolean = false,
+    onToggleWatchlist: (() -> Unit)? = null,
+    bottomContent: (@Composable () -> Unit)? = null,
     hideLogoImage: Boolean = false,
     onLogoPositioned: ((LayoutCoordinates) -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.wb
-    val background = MaterialTheme.colorScheme.background
-    val horizontalPadding = if (isTablet) 32.dp else 18.dp
+    val reduceMotion = LocalReduceMotion.current
+    val background = tokens.colors.background
+    val horizontalPadding = if (isTablet) 32.dp else 20.dp
 
     Box(
         modifier = modifier
@@ -136,133 +163,469 @@ fun DetailHero(
             .clipToBounds(),
     ) {
         WbAsyncImage(
-            url = detail.heroImage,
+            url = artworkUrl,
             contentDescription = detail.title,
             contentScale = ContentScale.Crop,
+            highQuality = true,
             modifier = Modifier
                 .fillMaxSize()
+                .cinemaSharedElement("poster-${detail.key}")
                 .graphicsLayer {
-                    scaleX = 1.08f
-                    scaleY = 1.08f
-                    translationY = scrollOffset * 0.5f
+                    if (!reduceMotion) {
+                        scaleX = 1.04f
+                        scaleY = 1.04f
+                        translationY = scrollOffset * 0.40f
+                    }
                 },
+        )
+
+        val density = LocalDensity.current
+        val clampedScrollPx = scrollOffset.coerceAtLeast(0f)
+        val scrollOffsetDp = with(density) { clampedScrollPx.toDp() }
+        val minTrailerHeight = 220.dp.coerceAtMost(heroHeight)
+        val trailerHeight = (heroHeight - scrollOffsetDp).coerceAtLeast(minTrailerHeight)
+        val maxTrailerOffsetPx = with(density) { (heroHeight - minTrailerHeight).toPx() }.coerceAtLeast(0f)
+        val trailerOffsetPx = clampedScrollPx.coerceAtMost(maxTrailerOffsetPx)
+        val remainingHeroDp = (heroHeight - scrollOffsetDp).coerceAtLeast(0.dp)
+
+        val cinemaChromeAlpha by animateFloatAsState(
+            targetValue = if (cinemaMode) 0f else 1f,
+            animationSpec = tween(durationMillis = if (reduceMotion) 0 else 320),
+            label = "detailHeroCinemaChrome",
         )
 
         HeroTrailerLayer(
             trailer = trailer,
             enabled = true,
-            modifier = Modifier.fillMaxSize(),
-            videoModifier = Modifier.graphicsLayer {
-                scaleX = 1.08f
-                scaleY = 1.08f
-                translationY = scrollOffset * 0.5f
-            },
+            active = remainingHeroDp > 24.dp,
+            fitInside = cinemaMode,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset { IntOffset(0, trailerOffsetPx.roundToInt()) }
+                .fillMaxWidth()
+                .height(trailerHeight),
             muted = trailerMuted,
             onFirstFrame = onTrailerFirstFrame,
+            onPlaybackError = onTrailerPlaybackError,
         )
 
-        // Subtle top vignette protects status bar + Back/Mute buttons.
+        // Subtle dark top vignette so white back/open-in-new/mute icons stay legible over any poster.
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(110.dp)
+                .height(116.dp)
                 .background(
                     Brush.verticalGradient(
-                        0.0f to background.copy(alpha = 0.68f),
-                        0.6f to background.copy(alpha = 0.24f),
+                        0.0f to Color.Black.copy(alpha = 0.56f),
+                        0.6f to Color.Black.copy(alpha = 0.22f),
                         1.0f to Color.Transparent,
                     ),
                 ),
         )
 
-        // Deep 7-stop bottom fade scaled safely to heroHeight so foldables never clip/overflow.
+        // Lush bottom vertical fade dissolving the full-screen poster seamlessly into dynamic background.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height((heroHeight * 0.78f).coerceAtMost(if (isTablet) 360.dp else 320.dp))
+                .height(heroHeight * 0.64f)
+                .graphicsLayer { alpha = cinemaChromeAlpha }
                 .background(
                     Brush.verticalGradient(
                         0.00f to Color.Transparent,
-                        0.16f to background.copy(alpha = 0.06f),
-                        0.32f to background.copy(alpha = 0.18f),
-                        0.50f to background.copy(alpha = 0.42f),
-                        0.68f to background.copy(alpha = 0.70f),
-                        0.85f to background.copy(alpha = 0.90f),
+                        0.28f to background.copy(alpha = 0.28f),
+                        0.56f to background.copy(alpha = 0.74f),
+                        0.80f to background.copy(alpha = 0.95f),
                         1.00f to background,
                     ),
                 ),
         )
 
+        // NO play button in the center of the poster — Play/Resume lives inside the Ratings row below.
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.BottomStart)
                 .fillMaxWidth()
+                .graphicsLayer { alpha = cinemaChromeAlpha }
+                .navigationBarsPadding()
                 .padding(horizontal = horizontalPadding)
-                .padding(bottom = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (detail.logoUrl != null) {
-                val logoModifier = Modifier
-                    .fillMaxWidth(if (isTablet) 0.56f else 0.68f)
-                    .widthIn(max = contentMaxWidth)
-                    .height(if (isTablet) 76.dp else 84.dp)
-                    .onGloballyPositioned { onLogoPositioned?.invoke(it) }
-
-                if (hideLogoImage) {
-                    // Slot reserved for the shared morphing logo overlay so layout never shifts.
-                    Box(modifier = logoModifier)
-                } else {
-                    WbAsyncImage(
-                        url = detail.logoUrl,
-                        contentDescription = detail.title,
-                        contentScale = ContentScale.Fit,
-                        transparentPlaceholder = true,
-                        modifier = logoModifier,
-                    )
-                }
-            } else {
-                Text(
-                    text = detail.title,
-                    style = if (isTablet) {
-                        MaterialTheme.typography.displaySmall
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    if (!detail.logoUrl.isNullOrBlank()) {
+                        DetailTitleLogo(
+                            url = detail.logoUrl,
+                            contentDescription = detail.title,
+                            maxWidth = if (isTablet) 360.dp else 280.dp,
+                            wideMaxHeight = if (isTablet) 108.dp else 88.dp,
+                            tallMaxHeight = if (isTablet) 168.dp else 144.dp,
+                            alignment = Alignment.BottomStart,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     } else {
-                        MaterialTheme.typography.headlineLarge
-                    },
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-0.5).sp,
-                    color = tokens.colors.textPrimary,
-                    textAlign = TextAlign.Center,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = contentMaxWidth),
-                )
+                        Text(
+                            text = detail.title,
+                            style = MaterialTheme.typography.displaySmall.copy(
+                                fontSize = if (isTablet) 40.sp else 34.sp,
+                                lineHeight = if (isTablet) 44.sp else 38.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.5).sp,
+                            ),
+                            color = tokens.colors.textPrimary,
+                            textAlign = TextAlign.Start,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = contentMaxWidth),
+                        )
+                    }
+
+                    val movieLabel = stringResource(R.string.hero_type_movie)
+                    val heroMeta = remember(detail, movieLabel) {
+                        buildDetailHeroMeta(detail, movieLabel = movieLabel)
+                    }
+
+                    if (heroMeta.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = heroMeta,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = tokens.colors.textMuted,
+                            textAlign = TextAlign.Start,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    if (detail.genres.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            detail.genres.take(4).forEach { genre ->
+                                DetailGenreTag(label = genre)
+                            }
+                        }
+                    }
+                }
+
+                if (onToggleWatchlist != null) {
+                    val interaction = rememberFocusInteraction()
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .adaptiveFocus(interaction, RoundedCornerShape(10.dp), scale = false)
+                            .cinemaPressScale(interaction)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (inWatchlist) tokens.colors.accent.copy(alpha = 0.16f)
+                                else Color.Transparent,
+                            )
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = LocalIndication.current,
+                                onClick = onToggleWatchlist,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (inWatchlist) Icons.Rounded.BookmarkAdded else Icons.Outlined.BookmarkAdd,
+                            contentDescription = stringResource(R.string.section_my_list),
+                            tint = if (inWatchlist) tokens.colors.accent else tokens.colors.textPrimary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
             }
 
-            if (detail.genres.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                val tagShape = RoundedCornerShape(7.dp)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    detail.genres.take(4).forEach { genre ->
-                        Box(
-                            modifier = Modifier
-                                .clip(tagShape)
-                                .background(Color.Black.copy(alpha = 0.52f))
-                                .border(1.dp, Color.White.copy(alpha = 0.16f), tagShape)
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = genre,
-                                style = MaterialTheme.typography.labelSmall,
+            bottomContent?.invoke()
+        }
+
+        // While in unmuted cinema mode, tapping anywhere on the hero exits back to Detail UI
+        // (also preventing accidental clicks on the faded-out controls beneath).
+        if (cinemaMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onExitCinemaMode,
+                    ),
+            )
+        }
+    }
+}
+
+/**
+ * Formats the dot-separated metadata line beneath the Detail hero logo
+ * (certification, release year, runtime in `2h 32m`/`48m`, type or episode count, status, source).
+ */
+internal fun buildDetailHeroMeta(
+    detail: AnimeDetail,
+    movieLabel: String = "Movie",
+): String = buildList {
+    detail.extras.certification.takeIf { it.isNotBlank() }?.let { add(it) }
+    detail.year?.takeIf { it.isNotBlank() }?.let { add(it) }
+    detail.episodes.firstOrNull()?.runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
+        val formatted = if (mins >= 60) {
+            val h = mins / 60
+            val m = mins % 60
+            if (m > 0) "${h}h ${m}m" else "${h}h"
+        } else {
+            "${mins}m"
+        }
+        add(formatted)
+    }
+    if (!detail.isMovie && detail.episodes.isNotEmpty()) {
+        add("${detail.episodes.size} eps")
+        if (detail.status != space.nicart.watchbox.domain.AnimeStatus.UNKNOWN) {
+            add(detail.status.label)
+        }
+    } else if (detail.isMovie) {
+        add(movieLabel)
+    }
+    detail.sourceName.takeIf { it.isNotBlank() }?.let { add(it) }
+}.joinToString("  ·  ")
+
+/** Outlined uppercase 4dp-radius genre tag matching the detail page reference. */
+@Composable
+internal fun DetailGenreTag(label: String) {
+    val tokens = MaterialTheme.wb
+    val tagShape = RoundedCornerShape(4.dp)
+    Box(
+        modifier = Modifier
+            .clip(tagShape)
+            .border(1.dp, tokens.colors.borderDefault, tagShape)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label.uppercase(),
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            letterSpacing = 0.8.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = tokens.colors.textSecondary,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Reference Ratings + Basic Blue `Play`/`Resume` row (replacing the mockup's "Rate this" pill).
+ */
+@Composable
+fun DetailRatingsAndPlayRow(
+    detail: AnimeDetail,
+    playLabel: String,
+    enabled: Boolean,
+    watched: Boolean,
+    onPlay: () -> Unit,
+    onToggleWatched: () -> Unit,
+    downloadSlot: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    val type = MaterialTheme.wbType
+    val firstExternal = detail.extras.ratings.firstOrNull()
+    val effectiveRatingCount = detail.ratingCount.takeIf { it > 0 }
+        ?: detail.extras.voteCount.takeIf { it > 0 }
+        ?: firstExternal?.voteCount?.takeIf { it > 0 }
+        ?: 0
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(tokens.colors.borderSubtle),
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                if (effectiveRatingCount > 0) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = formatRatingCount(effectiveRatingCount),
+                            style = type.tabularMd.copy(
+                                fontSize = 18.sp,
+                                lineHeight = 22.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = tokens.colors.textPrimary.copy(alpha = 0.90f),
+                                letterSpacing = (-0.2).sp,
+                            ),
+                            color = tokens.colors.textPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = stringResource(R.string.detail_ratings_count_label),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = tokens.colors.textMuted,
+                            maxLines = 1,
+                        )
+                    }
+                } else if (firstExternal != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = firstExternal.display,
+                            style = type.tabularMd.copy(
+                                fontSize = 18.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = (-0.2).sp,
+                            ),
+                            color = tokens.colors.textPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = firstExternal.source.label,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = tokens.colors.textMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                if (detail.rating > 0.0) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = tokens.colors.warning,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = String.format(java.util.Locale.US, "%.1f", detail.rating),
+                                style = type.tabularMd.copy(
+                                    fontSize = 18.sp,
+                                    lineHeight = 22.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = (-0.2).sp,
+                                ),
+                                color = tokens.colors.warning,
                                 maxLines = 1,
+                                softWrap = false,
                             )
                         }
+                        Text(
+                            text = stringResource(R.string.detail_rating_label),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = tokens.colors.textMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                if (firstExternal == null && effectiveRatingCount <= 0 && detail.rating <= 0.0) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = detail.year?.takeIf { it.isNotBlank() } ?: "–",
+                            style = type.tabularMd.copy(
+                                fontSize = 18.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = (-0.2).sp,
+                            ),
+                            color = tokens.colors.textPrimary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = detail.sourceName.ifBlank { stringResource(R.string.detail_rating_label) },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = tokens.colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (enabled) {
+                    DetailIconActionTile(
+                        icon = if (watched) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircleOutline,
+                        contentDescription = stringResource(R.string.library_watched),
+                        active = watched,
+                        size = 40.dp,
+                        onClick = onToggleWatched,
+                    )
+                    downloadSlot?.invoke()
+                    WbPillButton(
+                        label = playLabel,
+                        onClick = onPlay,
+                        shadowElevation = 12.dp,
+                        horizontalPadding = 16.dp,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = tokens.colors.heroOnPrimaryCta,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        },
+                        modifier = Modifier.height(42.dp),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(tokens.colors.surfaceContainerHigh)
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "No episodes",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = tokens.colors.textMuted,
+                        )
                     }
                 }
             }
@@ -270,9 +633,426 @@ fun DetailHero(
     }
 }
 
+/** Formats a rating vote count with comma separators (`235,985`) and `M` for millions. */
+internal fun formatRatingCount(count: Int): String = when {
+    count >= 1_000_000 -> {
+        val m = count / 1_000_000.0
+        val formatted = String.format(java.util.Locale.US, "%.1f", m).removeSuffix(".0")
+        "${formatted}M"
+    }
+    else -> String.format(java.util.Locale.US, "%,d", count)
+}
+
+/** Wireframe "Storyline" section showing the full cleaned description without truncation. */
+@Composable
+fun DetailStorylineSection(
+    description: String,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    val cleaned = remember(description) {
+        val inlineImage = Regex("""!\[[^]]*]\([^)]*\)""")
+        val trailingBackdrop = Regex("""\s*!backdrop\b.*$""", RegexOption.IGNORE_CASE)
+        val artworkOnlyLine = Regex(
+            """^!?\s*(?:backdrop|banner|poster|cover(?:\s+art)?|thumbnail|fanart|artwork)\s*:?\s*$""",
+            RegexOption.IGNORE_CASE,
+        )
+        description
+            .replace(inlineImage, "")
+            .lines()
+            .map { it.replace(trailingBackdrop, "").trim() }
+            .filterNot { artworkOnlyLine.matches(it) }
+            .joinToString("\n")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+    }
+    if (cleaned.isBlank()) return
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.detail_storyline),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+            ),
+            color = tokens.colors.accent,
+        )
+        Text(
+            text = cleaned,
+            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
+            color = tokens.colors.textSecondary,
+        )
+        Spacer(Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(tokens.colors.borderSubtle),
+        )
+    }
+}
+
+/** Resolves credited directors/creators from TMDB credits or extension author/artist fields. */
+internal fun resolveDetailDirectors(detail: AnimeDetail): List<TmdbPerson> =
+    if (detail.extras.directors.isNotEmpty()) {
+        detail.extras.directors.take(4)
+    } else {
+        buildList {
+            detail.author?.takeIf { it.isNotBlank() }?.let {
+                add(TmdbPerson(name = it.trim(), role = "Director"))
+            }
+            detail.artist?.takeIf { it.isNotBlank() && it.trim() != detail.author?.trim() }?.let {
+                add(TmdbPerson(name = it.trim(), role = "Artist"))
+            }
+        }.take(4)
+    }
+
+/** Wireframe "Directed by" section populated from TMDB credits / created_by. */
+@Composable
+fun DetailCreditsSection(
+    detail: AnimeDetail,
+    onPersonClick: (TmdbPerson) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    val directors = remember(detail.extras.directors, detail.author, detail.artist) {
+        resolveDetailDirectors(detail)
+    }
+    if (directors.isEmpty()) return
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.detail_directed_by),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+            ),
+            color = tokens.colors.textPrimary,
+        )
+
+        directors.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                pair.forEach { person ->
+                    PersonCreditTile(
+                        person = person,
+                        onClick = { onPersonClick(person) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+
+        Spacer(Modifier.height(2.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(tokens.colors.borderSubtle),
+        )
+    }
+}
+
 /**
- * Collapsed floating header that fades in smoothly with a vertical gradient fade once
- * the hero scrolls away.
+ * Resolves the full cast list for a title (preferring TMDB credits, falling back to
+ * extension info fields) so the preview cap and the `>` overflow chevron share one source.
+ */
+internal fun resolveDetailCast(detail: AnimeDetail): List<TmdbPerson> =
+    if (detail.extras.cast.isNotEmpty()) {
+        detail.extras.cast
+    } else {
+        detail.infoFields
+            .firstOrNull { (label, _) ->
+                label.contains("cast", ignoreCase = true) ||
+                    label.contains("actor", ignoreCase = true)
+            }
+            ?.second
+            ?.split(",", "•", "\n")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.distinctBy { it.lowercase() }
+            ?.map { TmdbPerson(name = it) }
+            .orEmpty()
+    }
+
+internal const val CAST_PREVIEW_LIMIT = 8
+
+/** Wireframe 2-column circular-avatar "Cast" grid populated from TMDB credits. */
+@Composable
+fun DetailCastGridSection(
+    detail: AnimeDetail,
+    onPersonClick: (TmdbPerson) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    val allCast = remember(detail.extras.cast, detail.infoFields) {
+        resolveDetailCast(detail)
+    }
+    if (allCast.isEmpty()) return
+
+    val visibleCast = remember(allCast) { allCast.take(CAST_PREVIEW_LIMIT) }
+    val hasMoreCast = allCast.size > CAST_PREVIEW_LIMIT
+    var showFullCast by remember(detail.key) { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.detail_cast),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = tokens.colors.textPrimary,
+            )
+
+            if (hasMoreCast) {
+                val chevronInteraction = rememberFocusInteraction()
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .adaptiveFocus(chevronInteraction, CircleShape, scale = false)
+                        .cinemaPressScale(chevronInteraction)
+                        .clip(CircleShape)
+                        .border(1.dp, tokens.colors.borderDefault, CircleShape)
+                        .clickable(
+                            interactionSource = chevronInteraction,
+                            indication = LocalIndication.current,
+                            onClick = { showFullCast = true },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = stringResource(R.string.detail_see_all_cast),
+                        tint = tokens.colors.textSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        visibleCast.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                pair.forEach { person ->
+                    PersonCreditTile(
+                        person = person,
+                        onClick = { onPersonClick(person) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+
+        Spacer(Modifier.height(2.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(tokens.colors.borderSubtle),
+        )
+    }
+
+    if (showFullCast) {
+        FullCastBottomSheet(
+            cast = allCast,
+            onDismiss = { showFullCast = false },
+            onSelectPerson = { person ->
+                showFullCast = false
+                onPersonClick(person)
+            },
+        )
+    }
+}
+
+@Composable
+private fun PersonCreditTile(
+    person: TmdbPerson,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = rememberFocusInteraction()
+    val tileShape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .adaptiveFocus(interaction, tileShape, scale = false)
+            .cinemaPressScale(interaction)
+            .clip(tileShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PersonAvatar(
+            name = person.name,
+            profileUrl = person.profileUrl,
+            size = 44.dp,
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = person.name,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = tokens.colors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (person.role.isNotBlank()) {
+                Text(
+                    text = person.role,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = tokens.colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FullCastBottomSheet(
+    cast: List<TmdbPerson>,
+    onDismiss: () -> Unit,
+    onSelectPerson: (TmdbPerson) -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = tokens.colors.surface,
+        contentColor = tokens.colors.textPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_full_cast_title, cast.size),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = tokens.colors.textPrimary,
+                )
+                val closeInteraction = rememberFocusInteraction()
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .adaptiveFocus(closeInteraction, CircleShape, scale = false)
+                        .clip(CircleShape)
+                        .background(tokens.colors.surfaceContainerHigh)
+                        .clickable(
+                            interactionSource = closeInteraction,
+                            indication = LocalIndication.current,
+                            onClick = onDismiss,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = tokens.colors.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 156.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp),
+            ) {
+                gridItems(
+                    items = cast,
+                    key = { person ->
+                        if (person.id > 0) "id:${person.id}" else "name:${person.name}:${person.role}"
+                    },
+                ) { person ->
+                    PersonCreditTile(
+                        person = person,
+                        onClick = { onSelectPerson(person) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonAvatar(
+    name: String,
+    profileUrl: String?,
+    size: Dp,
+) {
+    val tokens = MaterialTheme.wb
+    if (!profileUrl.isNullOrBlank()) {
+        WbAsyncImage(
+            url = profileUrl,
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(tokens.colors.surfaceContainerHigh),
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(tokens.colors.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = name.take(1).uppercase(),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = tokens.colors.textPrimary,
+            )
+        }
+    }
+}
+
+/**
+ * Floating Liquid Glass header that melts in smoothly as the hero logo docks into the top bar.
  */
 @Composable
 fun DetailFloatingHeader(
@@ -285,92 +1065,91 @@ fun DetailFloatingHeader(
     hideLogoImage: Boolean = false,
 ) {
     val tokens = MaterialTheme.wb
+    val reduceMotion = LocalReduceMotion.current
     val animated by animateFloatAsState(
         targetValue = progress,
-        animationSpec = tween(
-            durationMillis = if (progress > 0f) 150 else 100,
-            easing = LinearOutSlowInEasing,
-        ),
+        animationSpec = WbMotion.orSnap(reduceMotion, WbMotion.fastEffects()),
         label = "headerProgress",
     )
 
     if (animated <= 0.01f) return
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
                 alpha = animated
-                translationY = (1f - animated) * -16.dp.toPx()
+                if (!reduceMotion) {
+                    translationY = (1f - animated) * -12.dp.toPx()
+                }
             }
-            .background(
-                Brush.verticalGradient(
-                    0.0f to tokens.colors.background.copy(alpha = 0.92f * animated),
-                    0.65f to tokens.colors.background.copy(alpha = 0.62f * animated),
-                    1.0f to Color.Transparent,
-                ),
-            )
-            .statusBarsPadding()
-            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 20.dp),
+            .background(tokens.colors.background.copy(alpha = 0.96f)),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             WbBackButton(
                 onClick = onBack,
                 size = WbOverlayButtonSize,
-                background = Color.Black.copy(alpha = 0.52f),
+                frameless = true,
             )
 
-            if (detail.logoUrl != null) {
-                if (hideLogoImage) {
-                    Spacer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                            .padding(horizontal = 12.dp),
-                    )
-                } else {
-                    WbAsyncImage(
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!detail.logoUrl.isNullOrBlank()) {
+                    DetailTitleLogo(
                         url = detail.logoUrl,
                         contentDescription = detail.title,
-                        contentScale = ContentScale.Fit,
-                        transparentPlaceholder = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                            .padding(horizontal = 12.dp),
+                        maxWidth = 200.dp,
+                        wideMaxHeight = 30.dp,
+                        tallMaxHeight = 38.dp,
+                        alignment = Alignment.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        text = detail.title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = tokens.colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
                 }
-            } else {
-                Text(
-                    text = detail.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = tokens.colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp),
-                )
             }
 
             DetailHeaderActionButton(
-                icon = if (inWatchlist) Icons.Filled.Check else Icons.Filled.Add,
+                icon = if (inWatchlist) Icons.Rounded.BookmarkAdded else Icons.Outlined.BookmarkAdd,
                 active = inWatchlist,
                 onClick = onToggleWatchlist,
+                frameless = true,
             )
         }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(tokens.colors.borderSubtle),
+        )
     }
 }
 
 /**
- * Primary action bar: soft-rounded accent Play/Resume button paired with immediately
- * accessible My List, Watched, optional Download, and optional Open-in-Browser tiles.
+ * Netflix / Apple TV Detail Action Bar:
+ *  - On phones (`!compactButtons`): full-width luminous white Play/Resume stadium pill
+ *    above a balanced horizontal row of circular `48.dp` Liquid Glass secondary controls.
+ *  - On wide/TV (`compactButtons`): inline horizontal Play pill + circular `48.dp` glass controls.
  */
 @Composable
 fun DetailActionButtons(
@@ -388,19 +1167,17 @@ fun DetailActionButtons(
     downloadSlot: (@Composable () -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.wb
-    val buttonHeight = if (isTablet) 52.dp else 48.dp
-    val buttonShape = RoundedCornerShape(12.dp)
-    val playInteraction = rememberFocusInteraction()
+    val tileSize = if (isTablet) 52.dp else 48.dp
+    val pillShape = RoundedCornerShape(999.dp)
 
     if (!enabled) {
         Box(
             modifier = modifier
                 .widthIn(max = if (isTablet) 540.dp else 440.dp)
                 .fillMaxWidth()
-                .height(buttonHeight)
-                .clip(buttonShape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, buttonShape),
+                .height(50.dp)
+                .clip(pillShape)
+                .background(tokens.colors.surfaceContainerLow),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -412,103 +1189,105 @@ fun DetailActionButtons(
         return
     }
 
-    Row(
-        modifier = modifier
-            .then(
-                if (compactButtons) {
-                    Modifier.wrapContentWidth(Alignment.Start)
-                } else {
-                    Modifier
-                        .widthIn(max = if (isTablet) 540.dp else 460.dp)
-                        .fillMaxWidth()
-                },
-            )
-            .height(buttonHeight),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Primary accent Play/Resume button
-        Surface(
-            modifier = Modifier
-                .then(
-                    if (compactButtons) {
-                        Modifier.widthIn(min = 190.dp)
-                    } else {
-                        Modifier.weight(1f)
-                    },
-                )
-                .height(buttonHeight)
-                .adaptiveFocus(
-                    playInteraction,
-                    buttonShape,
-                    scale = false,
-                    borderColor = Color.White,
-                ),
-            shape = buttonShape,
-            color = tokens.colors.accent,
-            contentColor = tokens.colors.onAccent,
-            interactionSource = playInteraction,
-            onClick = onPlay,
+    if (compactButtons) {
+        Row(
+            modifier = modifier.wrapContentWidth(Alignment.Start),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = if (compactButtons) {
-                    Modifier
-                        .fillMaxHeight()
-                        .padding(horizontal = 26.dp)
-                } else {
-                    Modifier.fillMaxSize()
+            WbPillButton(
+                label = playLabel,
+                onClick = onPlay,
+                shadowElevation = 12.dp,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = tokens.colors.heroOnPrimaryCta,
+                        modifier = Modifier.size(24.dp),
+                    )
                 },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(if (isTablet) 24.dp else 22.dp),
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    text = playLabel,
-                    style = if (isTablet) {
-                        MaterialTheme.typography.titleMedium
-                    } else {
-                        MaterialTheme.typography.titleSmall
-                    },
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                modifier = Modifier.widthIn(min = 188.dp),
+            )
+
+            downloadSlot?.invoke()
+
+            DetailIconActionTile(
+                icon = if (watched) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircleOutline,
+                contentDescription = stringResource(R.string.library_watched),
+                active = watched,
+                size = tileSize,
+                onClick = onToggleWatched,
+            )
+
+            DetailIconActionTile(
+                icon = if (inWatchlist) Icons.Rounded.BookmarkAdded else Icons.Outlined.BookmarkAdd,
+                contentDescription = stringResource(R.string.section_my_list),
+                active = inWatchlist,
+                size = tileSize,
+                onClick = onToggleWatchlist,
+            )
+
+            onOpenInBrowser?.let { openSite ->
+                DetailIconActionTile(
+                    icon = Icons.Rounded.Language,
+                    contentDescription = stringResource(R.string.source_open_webview),
+                    active = false,
+                    size = tileSize,
+                    onClick = openSite,
                 )
             }
         }
-
-        // My List toggle — always one tap away
-        DetailIconActionTile(
-            icon = if (inWatchlist) Icons.Filled.Check else Icons.Filled.Add,
-            active = inWatchlist,
-            size = buttonHeight,
-            onClick = onToggleWatchlist,
-        )
-
-        // Watched toggle — always one tap away
-        DetailIconActionTile(
-            icon = if (watched) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircleOutline,
-            active = watched,
-            size = buttonHeight,
-            onClick = onToggleWatched,
-        )
-
-        // Movie download button (when applicable)
-        if (downloadSlot != null) {
-            downloadSlot()
-        }
-
-        // Open on source website (when HTTP URL is available)
-        if (onOpenInBrowser != null) {
-            DetailIconActionTile(
-                icon = Icons.Rounded.Language,
-                active = false,
-                size = buttonHeight,
-                onClick = onOpenInBrowser,
+    } else {
+        Row(
+            modifier = modifier
+                .widthIn(max = 480.dp)
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            WbPillButton(
+                label = playLabel,
+                onClick = onPlay,
+                shadowElevation = 12.dp,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = tokens.colors.heroOnPrimaryCta,
+                        modifier = Modifier.size(22.dp),
+                    )
+                },
+                modifier = Modifier.weight(1f).height(50.dp),
             )
+
+            DetailIconActionTile(
+                icon = if (inWatchlist) Icons.Rounded.BookmarkAdded else Icons.Outlined.BookmarkAdd,
+                contentDescription = stringResource(R.string.section_my_list),
+                active = inWatchlist,
+                size = tileSize,
+                onClick = onToggleWatchlist,
+            )
+
+            DetailIconActionTile(
+                icon = if (watched) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircleOutline,
+                contentDescription = stringResource(R.string.library_watched),
+                active = watched,
+                size = tileSize,
+                onClick = onToggleWatched,
+            )
+
+            downloadSlot?.invoke()
+
+            onOpenInBrowser?.let { openSite ->
+                DetailIconActionTile(
+                    icon = Icons.Rounded.Language,
+                    contentDescription = stringResource(R.string.source_open_webview),
+                    active = false,
+                    size = tileSize,
+                    onClick = openSite,
+                )
+            }
         }
     }
 }
@@ -516,45 +1295,37 @@ fun DetailActionButtons(
 @Composable
 private fun DetailIconActionTile(
     icon: ImageVector,
+    contentDescription: String?,
     active: Boolean,
     size: Dp,
     onClick: () -> Unit,
 ) {
     val tokens = MaterialTheme.wb
+    val reduceMotion = LocalReduceMotion.current
     val interaction = rememberFocusInteraction()
-    val tileShape = RoundedCornerShape(12.dp)
 
-    val bg by animateColorAsState(
-        targetValue = if (active) {
-            tokens.colors.accent.copy(alpha = 0.20f)
-        } else {
-            tokens.colors.surfaceCard.copy(alpha = 0.90f)
-        },
-        animationSpec = tween(160),
-        label = "detailActionBg",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (active) {
-            tokens.colors.accent.copy(alpha = 0.48f)
-        } else {
-            tokens.colors.borderSubtle
-        },
-        animationSpec = tween(160),
-        label = "detailActionBorder",
-    )
     val tint by animateColorAsState(
         targetValue = if (active) tokens.colors.accent else tokens.colors.textPrimary,
-        animationSpec = tween(160),
+        animationSpec = WbMotion.orSnap(reduceMotion, WbMotion.fastEffects()),
         label = "detailActionTint",
     )
 
     Box(
         modifier = Modifier
             .size(size)
-            .adaptiveFocus(interaction, tileShape, scale = false)
-            .clip(tileShape)
-            .background(bg)
-            .border(1.dp, borderColor, tileShape)
+            .adaptiveFocus(interaction, CircleShape, scale = false)
+            .cinemaPressScale(interaction)
+            .clip(CircleShape)
+            .background(
+                if (active) tokens.colors.accent.copy(alpha = 0.14f)
+                else tokens.colors.surfaceContainerLow.copy(alpha = 0.78f),
+            )
+            .border(
+                width = 1.dp,
+                color = if (active) tokens.colors.accent.copy(alpha = 0.65f)
+                else tokens.colors.borderDefault,
+                shape = CircleShape,
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -564,7 +1335,7 @@ private fun DetailIconActionTile(
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
+            contentDescription = contentDescription,
             tint = tint,
             modifier = Modifier.size(21.dp),
         )
@@ -577,22 +1348,33 @@ private fun DetailHeaderActionButton(
     active: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    frameless: Boolean = false,
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(12.dp)
+
     Box(
         modifier = modifier
             .size(WbOverlayButtonSize)
-            .adaptiveFocus(interaction, shape, scale = false)
-            .clip(shape)
-            .background(
-                if (active) tokens.colors.accent else Color.Black.copy(alpha = 0.52f),
-            )
-            .border(
-                width = 1.dp,
-                color = if (active) tokens.colors.accent else Color.White.copy(alpha = 0.16f),
-                shape = shape,
+            .adaptiveFocus(interaction, CircleShape, scale = false)
+            .cinemaPressScale(interaction)
+            .clip(CircleShape)
+            .then(
+                if (frameless) {
+                    Modifier
+                } else {
+                    Modifier
+                        .background(
+                            if (active) tokens.colors.accent.copy(alpha = 0.14f)
+                            else tokens.colors.surfaceContainerLow.copy(alpha = 0.78f),
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (active) tokens.colors.accent.copy(alpha = 0.65f)
+                            else tokens.colors.borderDefault,
+                            shape = CircleShape,
+                        )
+                },
             )
             .clickable(
                 interactionSource = interaction,
@@ -603,15 +1385,15 @@ private fun DetailHeaderActionButton(
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
-            tint = if (active) tokens.colors.onAccent else tokens.colors.textPrimary,
-            modifier = Modifier.size(21.dp),
+            contentDescription = stringResource(R.string.section_my_list),
+            tint = if (active) tokens.colors.accent else tokens.colors.textPrimary,
+            modifier = Modifier.size(22.dp),
         )
     }
 }
 
 /**
- * Structured metadata strip, framed synopsis card, studio plates, 2-column fact tiles,
+ * Clean editorial metadata strip, containerless synopsis, studio plates, tonal 2-column info grid,
  * and database link chips.
  */
 @Composable
@@ -621,28 +1403,23 @@ fun DetailMetaInfo(
     sourceIcon: android.graphics.drawable.Drawable? = null,
 ) {
     val tokens = MaterialTheme.wb
+    val type = MaterialTheme.wbType
     var expanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .animateContentSize(animationSpec = WbMotion.defaultSpatial()),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Quick-scan badge strip: source, TMDB rating, external ratings, year, episodes/type
+        // Inline editorial metadata & ratings (no boxed card clutter)
         FlowRow(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             if (detail.sourceName.isNotBlank()) {
-                val shape = RoundedCornerShape(8.dp)
                 Row(
-                    modifier = Modifier
-                        .clip(shape)
-                        .background(tokens.colors.surfaceCard)
-                        .border(1.dp, tokens.colors.borderSubtle, shape)
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -658,37 +1435,28 @@ fun DetailMetaInfo(
                     Text(
                         text = detail.sourceName,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = tokens.colors.textPrimary,
                     )
                 }
             }
 
             detail.rating.takeIf { it > 0.0 }?.let { rating ->
-                val shape = RoundedCornerShape(8.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier
-                        .width(IntrinsicSize.Max)
-                        .clip(shape)
-                        .background(tokens.colors.warning.copy(alpha = 0.14f))
-                        .border(1.dp, tokens.colors.warning.copy(alpha = 0.36f), shape)
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Star,
                         contentDescription = null,
                         tint = tokens.colors.warning,
-                        modifier = Modifier.size(13.dp),
+                        modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = "%.1f".format(rating),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = type.tabularSm,
                         fontWeight = FontWeight.Bold,
-                        color = tokens.colors.warning,
-                        maxLines = 1,
-                        softWrap = false,
+                        color = tokens.colors.textPrimary,
                     )
                     Text(
                         text = "TMDB",
@@ -701,26 +1469,10 @@ fun DetailMetaInfo(
             }
 
             detail.extras.ratings.forEach { rating ->
-                ExternalRatingChip(rating)
+                ExternalRatingInline(rating)
             }
 
-            detail.year?.takeIf { it.isNotBlank() }?.let { year ->
-                DetailMetaFactTag(
-                    label = year,
-                    icon = Icons.Rounded.CalendarMonth,
-                )
-            }
-
-            DetailMetaFactTag(
-                label = if (detail.isMovie) {
-                    stringResource(R.string.hero_type_movie)
-                } else {
-                    "${detail.episodes.size} eps"
-                },
-                icon = Icons.Rounded.Tv,
-            )
-
-            detail.metaLine
+            val extraParts = detail.metaLine
                 .split("·", "•")
                 .map { it.trim() }
                 .filter { part ->
@@ -729,9 +1481,13 @@ fun DetailMetaInfo(
                         !part.contains("episode", ignoreCase = true)
                 }
                 .take(2)
-                .forEach { part ->
-                    DetailMetaFactTag(label = part)
-                }
+            if (extraParts.isNotEmpty()) {
+                Text(
+                    text = extraParts.joinToString(" · "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tokens.colors.textSecondary,
+                )
+            }
         }
 
         if (detail.sourceStarRating.isNotBlank()) {
@@ -744,34 +1500,19 @@ fun DetailMetaInfo(
             )
         }
 
-        // Framed Synopsis Card
+        // Airy containerless editorial synopsis
         if (detail.description.isNotBlank()) {
-            val cardShape = RoundedCornerShape(14.dp)
             var overflows by remember(detail.description) { mutableStateOf(false) }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(tokens.colors.surfaceCard)
-                    .border(1.dp, tokens.colors.borderSubtle, cardShape)
-                    .padding(14.dp)
-                    .animateContentSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .animateContentSize(animationSpec = WbMotion.defaultSpatial()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "SYNOPSIS",
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    letterSpacing = 0.9.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = tokens.colors.textMuted,
-                )
-                Text(
                     text = detail.description,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        lineHeight = 22.sp,
-                    ),
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                     color = tokens.colors.textSecondary,
                     maxLines = if (expanded) Int.MAX_VALUE else 4,
                     overflow = TextOverflow.Ellipsis,
@@ -781,11 +1522,14 @@ fun DetailMetaInfo(
                 )
                 if (overflows || expanded) {
                     Text(
-                        text = if (expanded) "Show less" else "Read more",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (expanded) "Show less" else "More",
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = tokens.colors.accent,
-                        modifier = Modifier.clickable { expanded = !expanded },
+                        color = tokens.colors.textPrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { expanded = !expanded }
+                            .padding(vertical = 4.dp),
                     )
                 }
             }
@@ -806,73 +1550,29 @@ fun DetailMetaInfo(
 }
 
 @Composable
-private fun DetailMetaFactTag(
-    label: String,
-    icon: ImageVector? = null,
-) {
-    val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(8.dp)
-    Row(
-        modifier = Modifier
-            .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tokens.colors.textMuted,
-                modifier = Modifier.size(13.dp),
-            )
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = tokens.colors.textSecondary,
-            maxLines = 1,
-        )
-    }
-}
-
-/**
- * Clean containerless studio credits strip for Mobile detail pages: subtle "STUDIOS"
- * eyebrow label above naturally-proportioned monochrome logos separated by thin hairlines.
- */
-@Composable
-private fun MobileStudioCredits(
+internal fun MobileStudioCredits(
     studios: List<Studio>,
+    onStudioClick: ((Studio) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = MaterialTheme.wb
-    val validStudios = remember(studios) {
+    val logoStudios = remember(studios) {
         studios.filter { !it.logoUrl.isNullOrBlank() }.take(MAX_STUDIO_LOGOS)
     }
-    if (validStudios.isEmpty()) return
+    if (logoStudios.isEmpty()) return
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = "STUDIOS",
-            fontSize = 10.sp,
-            lineHeight = 12.sp,
-            letterSpacing = 0.9.sp,
-            fontWeight = FontWeight.Bold,
-            color = tokens.colors.textMuted,
-        )
+        DetailSectionTitle(title = "Studios")
 
         StudioLogoRow(
-            studios = validStudios,
+            studios = logoStudios,
             logoHeight = STUDIO_LOGO_HEIGHT,
-            showDividers = true,
+            onStudioClick = onStudioClick,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -882,45 +1582,53 @@ internal fun StudioLogoRow(
     studios: List<Studio>,
     modifier: Modifier = Modifier,
     logoHeight: Dp = STUDIO_LOGO_HEIGHT,
-    showDividers: Boolean = false,
+    maxItems: Int = MAX_STUDIO_LOGOS,
+    singleLine: Boolean = false,
+    onStudioClick: ((Studio) -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.wb
     val context = LocalContext.current
     val tint = remember(tokens.colors.textPrimary) {
         ColorFilter.tint(tokens.colors.textPrimary.copy(alpha = 0.88f))
     }
-    val validStudios = remember(studios) {
-        studios.filter { !it.logoUrl.isNullOrBlank() }.take(MAX_STUDIO_LOGOS)
+    val validStudios = remember(studios, maxItems) {
+        studios.filter { !it.logoUrl.isNullOrBlank() }.take(maxItems)
     }
     if (validStudios.isEmpty()) return
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(if (showDividers) 14.dp else 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-    ) {
-        validStudios.forEachIndexed { index, studio ->
-            if (showDividers && index > 0) {
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(logoHeight * 0.58f)
-                        .background(tokens.colors.borderSubtle),
+    val itemShape = RoundedCornerShape(10.dp)
+    val studioItem: @Composable (Studio) -> Unit = { studio ->
+        val url = studio.logoUrl.orEmpty()
+        val request = remember(context, url) {
+            ImageRequest.Builder(context)
+                .data(url)
+                .memoryCacheKey("$url#studio-trim")
+                .diskCacheKey(url)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .transformations(TrimTransparentLogoTransformation)
+                .crossfade(200)
+                .build()
+        }
+        val itemModifier = if (onStudioClick != null) {
+            val interaction = rememberFocusInteraction()
+            Modifier
+                .adaptiveFocus(interaction, itemShape, scale = false)
+                .cinemaPressScale(interaction)
+                .clip(itemShape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = { onStudioClick(studio) },
                 )
-            }
-            val url = studio.logoUrl.orEmpty()
-            val request = remember(context, url) {
-                ImageRequest.Builder(context)
-                    .data(url)
-                    .memoryCacheKey(url)
-                    .diskCacheKey(url)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .crossfade(200)
-                    .build()
-            }
-            // Rendered directly with ContentScale.Fit (no fillMaxSize Box wrapper) so each
-            // studio logo takes its true intrinsic aspect ratio with zero awkward gaps.
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+        } else {
+            Modifier
+        }
+        Box(
+            modifier = itemModifier,
+            contentAlignment = Alignment.Center,
+        ) {
             AsyncImage(
                 model = request,
                 contentDescription = studio.name,
@@ -928,8 +1636,27 @@ internal fun StudioLogoRow(
                 colorFilter = tint,
                 modifier = Modifier
                     .height(logoHeight)
-                    .widthIn(max = if (showDividers) 104.dp else 132.dp),
+                    .widthIn(max = if (singleLine) 144.dp else 152.dp),
             )
+        }
+    }
+
+    if (singleLine) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = modifier,
+        ) {
+            validStudios.forEach { studioItem(it) }
+        }
+    } else {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+            modifier = modifier,
+        ) {
+            validStudios.forEach { studioItem(it) }
         }
     }
 }
@@ -961,21 +1688,20 @@ private fun InfoFieldGrid(fields: List<Pair<String, String>>) {
 @Composable
 private fun InfoFieldRow(label: String, value: String, modifier: Modifier = Modifier) {
     val tokens = MaterialTheme.wb
-    val tileShape = RoundedCornerShape(10.dp)
+    val tileShape = RoundedCornerShape(12.dp)
 
     Column(
         modifier = modifier
             .clip(tileShape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, tileShape)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .background(tokens.colors.surfaceContainerLow)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
             text = label.uppercase(),
             fontSize = 9.5.sp,
             lineHeight = 12.sp,
-            letterSpacing = 0.7.sp,
+            letterSpacing = 0.8.sp,
             fontWeight = FontWeight.Bold,
             color = tokens.colors.textMuted,
             maxLines = 1,
@@ -995,7 +1721,7 @@ private fun InfoFieldRow(label: String, value: String, modifier: Modifier = Modi
 private fun InfoLinkRow(links: List<Pair<String, String>>) {
     val tokens = MaterialTheme.wb
     val context = LocalContext.current
-    val chipShape = RoundedCornerShape(9.dp)
+    val chipShape = RoundedCornerShape(999.dp)
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1005,8 +1731,7 @@ private fun InfoLinkRow(links: List<Pair<String, String>>) {
             Row(
                 modifier = Modifier
                     .clip(chipShape)
-                    .background(tokens.colors.surfaceCard)
-                    .border(1.dp, tokens.colors.borderSubtle, chipShape)
+                    .background(tokens.colors.surfaceContainerHigh)
                     .clickable {
                         if (!context.openInBrowser(url)) {
                             Toast.makeText(
@@ -1016,7 +1741,7 @@ private fun InfoLinkRow(links: List<Pair<String, String>>) {
                             ).show()
                         }
                     }
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                    .padding(horizontal = 13.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -1040,24 +1765,18 @@ private fun InfoLinkRow(links: List<Pair<String, String>>) {
 
 private const val MAX_INFO_LINKS = 6
 private val SOURCE_ICON_SIZE = 18.dp
-private val STUDIO_LOGO_HEIGHT = 24.dp
-private const val MAX_STUDIO_LOGOS = 5
+private val STUDIO_LOGO_HEIGHT = 38.dp
+private const val MAX_STUDIO_LOGOS = 12
 private const val MAX_INFO_FIELDS = 6
 private val TMDB_BLUE = Color(0xFF01B4E4)
 
 @Composable
-private fun ExternalRatingChip(rating: ExternalRating) {
+private fun ExternalRatingInline(rating: ExternalRating) {
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(8.dp)
+    val type = MaterialTheme.wbType
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier
-            .width(IntrinsicSize.Max)
-            .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Image(
             painter = painterResource(rating.state.tomatoDrawable()),
@@ -1066,9 +1785,9 @@ private fun ExternalRatingChip(rating: ExternalRating) {
         )
         Text(
             text = rating.display,
-            style = MaterialTheme.typography.labelLarge,
+            style = type.tabularSm,
             fontWeight = FontWeight.Bold,
-            color = tokens.colors.warning,
+            color = tokens.colors.textPrimary,
             maxLines = 1,
             softWrap = false,
         )
@@ -1087,7 +1806,7 @@ internal fun TomatoState.tomatoDrawable(): Int = when (this) {
 
 private val RATING_ICON_SIZE = 15.dp
 
-/** Section title with leading accent bar matching every revamped screen. */
+/** Clean editorial section title without vertical accent bars or boxed count pills. */
 @Composable
 fun DetailSectionTitle(
     title: String,
@@ -1096,46 +1815,30 @@ fun DetailSectionTitle(
     badge: String? = null,
 ) {
     val tokens = MaterialTheme.wb
-    val badgeShape = RoundedCornerShape(6.dp)
 
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .width(3.5.dp)
-                .height(if (isTablet) 20.dp else 18.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(tokens.colors.accent),
-        )
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = if (isTablet) 22.sp else 19.sp,
+                fontSize = if (isTablet) 22.sp else 20.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.2).sp,
+                letterSpacing = (-0.3).sp,
             ),
             color = tokens.colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         badge?.takeIf { it.isNotBlank() }?.let { countText ->
-            Box(
-                modifier = Modifier
-                    .clip(badgeShape)
-                    .background(tokens.colors.surfaceCard)
-                    .border(1.dp, tokens.colors.borderSubtle, badgeShape)
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = countText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = tokens.colors.textMuted,
-                )
-            }
+            Text(
+                text = countText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = tokens.colors.textMuted,
+            )
         }
     }
 }

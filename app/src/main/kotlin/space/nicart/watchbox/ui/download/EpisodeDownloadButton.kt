@@ -7,10 +7,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -31,15 +32,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.cinemaPressScale
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.data.local.DownloadState
 
 /**
- * Soft-rounded download control for one episode or film.
- *
- * Shows the current download state icon with a crisp bottom accent progress bar when active,
- * matching the soft-rounded rectangular design language across Detail, Library, and Downloads.
+ * Outlined circular download control matching the Cinevia editorial design language.
  */
 @Composable
 fun EpisodeDownloadButton(
@@ -53,7 +52,7 @@ fun EpisodeDownloadButton(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val buttonShape = RoundedCornerShape(if (size >= 46.dp) 12.dp else 10.dp)
+    val buttonShape = CircleShape
 
     val target = status?.fraction ?: 0f
     val fraction by animateFloatAsState(
@@ -89,7 +88,7 @@ fun EpisodeDownloadButton(
     )
 
     val tint = when {
-        status == null -> tokens.colors.textPrimary
+        status == null -> tokens.colors.textSecondary
         status.unavailable -> tokens.colors.textMuted
         isCompleted -> tokens.colors.accent
         state == DownloadState.FAILED -> tokens.colors.danger
@@ -97,21 +96,22 @@ fun EpisodeDownloadButton(
     }
 
     val containerColor = when {
-        isCompleted -> tokens.colors.accent.copy(alpha = 0.16f)
-        isActiveDownload -> tokens.colors.surfaceCard.copy(alpha = 0.92f)
-        else -> Color.Black.copy(alpha = 0.54f)
+        isCompleted -> tokens.colors.accent.copy(alpha = 0.14f)
+        isActiveDownload -> tokens.colors.surfaceContainerLow
+        else -> Color.Transparent
     }
 
     val borderColor = when {
-        isCompleted || isActiveDownload -> tokens.colors.accent.copy(alpha = 0.45f)
-        state == DownloadState.FAILED -> tokens.colors.danger.copy(alpha = 0.45f)
-        else -> Color.White.copy(alpha = 0.16f)
+        isCompleted || isActiveDownload -> tokens.colors.accent.copy(alpha = 0.72f)
+        state == DownloadState.FAILED -> tokens.colors.danger.copy(alpha = 0.65f)
+        else -> tokens.colors.borderDefault
     }
 
     Box(
         modifier = modifier
             .size(size)
             .adaptiveFocus(interaction, buttonShape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(buttonShape)
             .background(containerColor)
             .border(1.dp, borderColor, buttonShape)
@@ -140,23 +140,70 @@ fun EpisodeDownloadButton(
         )
 
         if (isActiveDownload) {
-            Box(
+            CircularProgressIndicator(
+                progress = { fraction.coerceIn(0f, 1f) },
+                color = tokens.colors.accent,
+                trackColor = tokens.colors.borderSubtle,
+                strokeWidth = 2.dp,
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color.White.copy(alpha = 0.18f)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                        .height(3.dp)
-                        .background(tokens.colors.accent),
-                )
-            }
+                    .fillMaxSize()
+                    .padding(1.dp),
+            )
         }
     }
 }
 
-private val ICON_SIZE = 20.dp
+private val ICON_SIZE = 18.dp
 private const val PROGRESS_TWEEN_MS = 400
+
+/**
+ * Outlined circular batch-download trigger shown beside Play/Resume on multi-episode series.
+ * Matches [EpisodeDownloadButton]'s exact visual footprint and shows an indeterminate progress
+ * ring while the batch coordinator is actively queuing episodes.
+ */
+@Composable
+fun BatchSeriesDownloadButton(
+    isRunning: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = rememberFocusInteraction()
+    val buttonShape = CircleShape
+    val borderColor = if (isRunning) tokens.colors.accent.copy(alpha = 0.72f) else tokens.colors.borderDefault
+    val containerColor = if (isRunning) tokens.colors.surfaceContainerLow else Color.Transparent
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .adaptiveFocus(interaction, buttonShape, scale = false)
+            .cinemaPressScale(interaction)
+            .clip(buttonShape)
+            .background(containerColor)
+            .border(1.dp, borderColor, buttonShape)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Download,
+            contentDescription = stringResource(R.string.download_batch_title),
+            tint = if (isRunning) tokens.colors.accent else tokens.colors.textSecondary,
+            modifier = Modifier.size(ICON_SIZE),
+        )
+        if (isRunning) {
+            CircularProgressIndicator(
+                color = tokens.colors.accent,
+                trackColor = tokens.colors.borderSubtle,
+                strokeWidth = 2.dp,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(1.dp),
+            )
+        }
+    }
+}

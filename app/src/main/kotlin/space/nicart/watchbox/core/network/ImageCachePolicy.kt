@@ -19,6 +19,10 @@ import java.util.concurrent.TimeUnit
  */
 val DAILY_CACHE_SECONDS: Long = TimeUnit.DAYS.toSeconds(1)
 val DAILY_CACHE_MILLIS: Long = TimeUnit.DAYS.toMillis(1)
+val WEEKLY_CACHE_SECONDS: Long = TimeUnit.DAYS.toSeconds(7)
+val WEEKLY_CACHE_MILLIS: Long = TimeUnit.DAYS.toMillis(7)
+/** Immutable TMDB/extension artwork stays cached on disk for 30 days for instant cold starts. */
+val IMAGE_DISK_CACHE_SECONDS: Long = TimeUnit.DAYS.toSeconds(30)
 
 /**
  * Normalises HTTP cache headers on image responses so Coil's disk cache stores every image
@@ -41,7 +45,7 @@ class DailyImageCacheInterceptor : okhttp3.Interceptor {
             .removeHeader("Age")
             .removeHeader("Date")
             .removeHeader("Cache-Control")
-            .header("Cache-Control", "public, max-age=$DAILY_CACHE_SECONDS")
+            .header("Cache-Control", "public, max-age=$IMAGE_DISK_CACHE_SECONDS")
             .build()
     }
 }

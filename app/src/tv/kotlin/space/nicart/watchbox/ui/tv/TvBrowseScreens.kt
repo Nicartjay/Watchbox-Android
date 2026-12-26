@@ -1,5 +1,9 @@
 package space.nicart.watchbox.ui.tv
 
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.tvParallaxContent
+import space.nicart.watchbox.core.ui.wbType
+
 import android.graphics.drawable.Drawable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -401,12 +405,11 @@ private fun TvExtensionsEntry(updateCount: Int, onClick: () -> Unit) {
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        tokens.colors.accent.copy(alpha = 0.18f),
-                        tokens.colors.surfaceCard,
+                        tokens.colors.accent.copy(alpha = 0.16f),
+                        tokens.colors.surfaceContainerHigh,
                     ),
                 ),
             )
-            .border(1.dp, tokens.colors.accent.copy(alpha = 0.30f), shape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -415,7 +418,7 @@ private fun TvExtensionsEntry(updateCount: Int, onClick: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(46.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(CircleShape)
                 .background(tokens.colors.accent),
             contentAlignment = Alignment.Center,
         ) {
@@ -480,15 +483,21 @@ private fun TvSourceTile(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.hubTile)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .tvFocusable(interaction, shape, focusedScale = 1.015f)
             .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        tokens.colors.accent.copy(alpha = 0.08f),
+                        tokens.colors.surfaceContainerHigh,
+                    ),
+                ),
+            )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Column(
@@ -508,8 +517,7 @@ private fun TvSourceTile(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(13.dp))
-                        .background(tokens.colors.surface)
-                        .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(13.dp)),
+                        .background(tokens.colors.surface),
                     contentAlignment = Alignment.Center,
                 ) {
                     ExtensionIconSlot(
@@ -849,9 +857,8 @@ private fun TvBrowsePillButton(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
-    val bg = if (active) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard
-    val borderColor = if (active) tokens.colors.accent.copy(alpha = 0.45f) else tokens.colors.borderSubtle
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
+    val bg = if (active) tokens.colors.accent.copy(alpha = 0.22f) else tokens.colors.surfaceContainerHigh
     val tint = if (active) tokens.colors.accent else tokens.colors.textSecondary
 
     Row(
@@ -859,15 +866,14 @@ private fun TvBrowsePillButton(
             .adaptiveFocus(interaction, shape, scale = false)
             .clip(shape)
             .background(bg)
-            .border(1.dp, borderColor, shape)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = if (label != null) 14.dp else 10.dp, vertical = 9.dp),
+            .padding(horizontal = if (label != null) 16.dp else 11.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Icon(
             imageVector = icon,
@@ -896,24 +902,26 @@ private fun TvModePill(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     Row(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
             .clip(shape)
-            .background(if (selected) tokens.colors.accent else tokens.colors.surfaceCard)
-            .then(
-                if (selected) Modifier else Modifier.border(1.dp, tokens.colors.borderSubtle, shape),
+            .background(if (selected) tokens.colors.accent else Color.Transparent)
+            .border(
+                width = 1.dp,
+                color = if (selected) tokens.colors.accent else tokens.colors.borderDefault,
+                shape = shape,
             )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
         Icon(
             imageVector = icon,
@@ -939,18 +947,16 @@ private fun TvFilterPill(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     Box(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
             .clip(shape)
-            .background(
-                if (selected) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard,
-            )
+            .background(if (selected) tokens.colors.accent else Color.Transparent)
             .border(
                 width = 1.dp,
-                color = if (selected) tokens.colors.accent.copy(alpha = 0.45f) else tokens.colors.borderSubtle,
+                color = if (selected) tokens.colors.accent else tokens.colors.borderDefault,
                 shape = shape,
             )
             .clickable(
@@ -958,13 +964,13 @@ private fun TvFilterPill(
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 15.dp, vertical = 7.dp),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) tokens.colors.accent else tokens.colors.textSecondary,
+            color = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary,
             maxLines = 1,
         )
     }
@@ -980,7 +986,7 @@ private fun TvBrowseEmptyCard(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.sheet)
 
     Box(
         modifier = Modifier
@@ -993,8 +999,7 @@ private fun TvBrowseEmptyCard(
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
                 .clip(shape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, shape)
+                .background(tokens.colors.surfaceContainerLow)
                 .padding(horizontal = 28.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1003,7 +1008,7 @@ private fun TvBrowseEmptyCard(
                 modifier = Modifier
                     .size(56.dp)
                     .clip(CircleShape)
-                    .background(tokens.colors.accent.copy(alpha = 0.14f)),
+                    .background(tokens.colors.accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1028,24 +1033,24 @@ private fun TvBrowseEmptyCard(
             )
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(6.dp))
-                val btnShape = RoundedCornerShape(10.dp)
+                val btnShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
                 Box(
                     modifier = Modifier
                         .adaptiveFocus(interaction, btnShape, scale = false)
                         .clip(btnShape)
-                        .background(tokens.colors.accent)
+                        .background(tokens.colors.heroPrimaryCta)
                         .clickable(
                             interactionSource = interaction,
                             indication = LocalIndication.current,
                             onClick = onAction,
                         )
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
                 ) {
                     Text(
                         text = actionLabel,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
-                        color = tokens.colors.onAccent,
+                        color = tokens.colors.heroOnPrimaryCta,
                     )
                 }
             }
@@ -1057,7 +1062,7 @@ private fun TvBrowseEmptyCard(
 internal fun TvPosterGridCard(card: AnimeCard, onClick: () -> Unit) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.poster)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
@@ -1066,8 +1071,7 @@ internal fun TvPosterGridCard(card: AnimeCard, onClick: () -> Unit) {
                 .aspectRatio(TV_POSTER_ASPECT)
                 .tvFocusable(interaction, shape)
                 .clip(shape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, shape)
+                .background(tokens.colors.surfaceContainerHigh)
                 .focusable(interactionSource = interaction)
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         ) {
@@ -1076,43 +1080,52 @@ internal fun TvPosterGridCard(card: AnimeCard, onClick: () -> Unit) {
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
                 fallbackLabel = card.title,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
 
-            if (card.rating > 0.0) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
+        }
+        val caption = card.genres.firstOrNull()?.takeIf { it.isNotBlank() } ?: card.year
+        Text(
+            text = card.title,
+            style = MaterialTheme.wbType.editorialCardTitle,
+            color = tokens.colors.textPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        if (card.rating > 0.0 || !caption.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = 2.dp),
+            ) {
+                if (card.rating > 0.0) {
                     Icon(
                         imageVector = Icons.Rounded.Star,
                         contentDescription = null,
-                        tint = tokens.colors.accent,
+                        tint = tokens.colors.warning,
                         modifier = Modifier.size(12.dp),
                     )
                     Text(
                         text = String.format(Locale.US, "%.1f", card.rating),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        style = MaterialTheme.wbType.tabularSm.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.colors.warning,
+                        maxLines = 1,
+                    )
+                }
+                if (!caption.isNullOrBlank()) {
+                    Text(
+                        text = caption,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
-        Text(
-            text = card.title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = tokens.colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 

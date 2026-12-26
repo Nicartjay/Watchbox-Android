@@ -1,5 +1,9 @@
 package space.nicart.watchbox.ui.player
 
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.LiquidGlassSurface
+import space.nicart.watchbox.core.ui.WbTokens
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -39,7 +43,7 @@ fun SeekTapIndicator(
 ) {
     val tokens = MaterialTheme.wb
     val type = MaterialTheme.wbType
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = RoundedCornerShape(WbTokens.Radius.sheet)
 
     AnimatedVisibility(
         visible = accumulatedMs != 0L,
@@ -47,44 +51,45 @@ fun SeekTapIndicator(
         exit = fadeOut(tween(340)),
         modifier = modifier,
     ) {
-        Column(
-            modifier = Modifier
-                .clip(cardShape)
-                .background(Color.Black.copy(alpha = 0.74f))
-                .border(1.dp, Color.White.copy(alpha = 0.16f), cardShape)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+        LiquidGlassSurface(
+            shape = cardShape,
+            variant = GlassVariant.Regular,
         ) {
-            Icon(
-                imageVector = if (accumulatedMs < 0) {
-                    Icons.Rounded.Replay10
-                } else {
-                    Icons.Rounded.Forward10
-                },
-                contentDescription = null,
-                tint = tokens.colors.accent,
-                modifier = Modifier.size(30.dp),
-            )
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = if (accumulatedMs < 0) {
+                        Icons.Rounded.Replay10
+                    } else {
+                        Icons.Rounded.Forward10
+                    },
+                    contentDescription = null,
+                    tint = tokens.colors.accent,
+                    modifier = Modifier.size(30.dp),
+                )
 
-            Text(
-                text = buildString {
-                    append(if (accumulatedMs < 0) '-' else '+')
-                    append(abs(accumulatedMs) / 1000)
-                    append('s')
-                },
-                style = type.titleSm,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                textAlign = TextAlign.Center,
-            )
+                Text(
+                    text = buildString {
+                        append(if (accumulatedMs < 0) '-' else '+')
+                        append(abs(accumulatedMs) / 1000)
+                        append('s')
+                    },
+                    style = type.titleSm,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
 
-            Text(
-                text = formatTimecode(positionMs),
-                style = type.labelSm,
-                color = tokens.colors.textSecondary,
-                textAlign = TextAlign.Center,
-            )
+                Text(
+                    text = formatTimecode(positionMs),
+                    style = type.tabularSm,
+                    color = tokens.colors.textSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }

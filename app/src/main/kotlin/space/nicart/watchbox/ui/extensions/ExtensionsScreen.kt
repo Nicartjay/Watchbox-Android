@@ -1,5 +1,9 @@
 package space.nicart.watchbox.ui.extensions
 
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.LocalIndication
@@ -516,14 +520,13 @@ private fun ExtensionRow(
 ) {
     val tokens = MaterialTheme.wb
 
-    val rowShape = RoundedCornerShape(14.dp)
+    val rowShape = RoundedCornerShape(WbTokens.Radius.hubTile)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(rowShape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, rowShape)
+            .background(tokens.colors.surfaceContainerLow)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -532,8 +535,7 @@ private fun ExtensionRow(
             modifier = Modifier
                 .size(42.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(tokens.colors.surface)
-                .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(10.dp)),
+                .background(tokens.colors.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
             ExtensionIconSlot(
@@ -602,18 +604,14 @@ private fun ActionButton(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = CircleShape
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(40.dp)
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(if (highlighted) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surface)
-            .border(
-                width = 1.dp,
-                color = if (highlighted) tokens.colors.accent.copy(alpha = 0.40f) else tokens.colors.borderSubtle,
-                shape = shape,
-            )
+            .background(if (highlighted) tokens.colors.accent.copy(alpha = 0.18f) else tokens.colors.surfaceContainerHigh)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,

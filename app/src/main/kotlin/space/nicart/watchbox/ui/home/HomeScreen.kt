@@ -1,56 +1,71 @@
 package space.nicart.watchbox.ui.home
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -58,8 +73,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.ui.LocalReduceMotion
+import space.nicart.watchbox.core.ui.WbMotion
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.data.local.WatchHistoryEntry
 import space.nicart.watchbox.data.local.WatchlistEntry
@@ -67,44 +85,54 @@ import space.nicart.watchbox.domain.AnimeCard
 import space.nicart.watchbox.ui.browse.SourceEntry
 import space.nicart.watchbox.ui.components.NavOverlayPadding
 import space.nicart.watchbox.ui.components.PosterMetrics
-import space.nicart.watchbox.ui.components.WbAsyncImage
+import space.nicart.watchbox.ui.components.WbContinueCard
 import space.nicart.watchbox.ui.components.WbEmptyState
+import space.nicart.watchbox.ui.components.WbGlassButton
+import space.nicart.watchbox.ui.components.WbGlassIconButton
+import space.nicart.watchbox.ui.components.WbPillButton
 import space.nicart.watchbox.ui.components.WbPosterCard
-import space.nicart.watchbox.ui.components.WbProgressBar
 import space.nicart.watchbox.ui.components.WbShelfHeader
 import space.nicart.watchbox.ui.components.WbShelfSection
 import space.nicart.watchbox.ui.components.WbSkeletonRow
+import space.nicart.watchbox.ui.components.WbSourceHubTile
 import space.nicart.watchbox.ui.components.sectionHorizontalPadding
 import space.nicart.watchbox.ui.extensions.ExtensionIconSlot
+import space.nicart.watchbox.ui.navigation.NavigationUpdateBadge
 import space.nicart.watchbox.ui.navigation.WbNavBarScrollState
-import kotlin.math.roundToInt
+import space.nicart.watchbox.ui.startup.StartupLoadState
 
 /**
- * Mobile & wide-tablet Home.
+ * Mobile & wide-tablet Home in the Hybrid Cinema Glass design language.
  *
- * Edge-to-edge cinema spotlight hero paired with a floating scroll-aware WatchBox top bar,
- * interactive source quick-filter strip, rich landscape Continue Watching cards, Featured
- * spotlight cards, My List, Short/Reels, and extension-badged source catalogue shelves.
+ * Full-bleed edge-to-edge spotlight hero, floating Liquid Glass top bar with 48dp circular
+ * glass actions, Disney+ inspired Source Hub strip, borderless 16:9 Continue Watching cards,
+ * Apple TV editorial Featured banners, Netflix Top-10 ranked numerals, and clean borderless
+ * poster shelves.
  */
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
     onOpenAnime: (AnimeCard) -> Unit,
-    /** Hero primary action: open the title and start playing it. */
     onPlayAnime: (AnimeCard) -> Unit = onOpenAnime,
     onResume: (WatchHistoryEntry) -> Unit,
     onOpenSaved: (WatchlistEntry) -> Unit,
     onBrowseSource: (sourceId: Long, sourceName: String) -> Unit,
     onInstallExtensions: () -> Unit,
-    /** Opens Settings, where repositories are managed. */
     onOpenSettings: () -> Unit,
     onOpenShortReels: () -> Unit,
     navScrollState: WbNavBarScrollState,
     modifier: Modifier = Modifier,
+    onOpenSearch: (() -> Unit)? = null,
     showShortReelsSection: Boolean = false,
+    extensionUpdateCount: Int = 0,
+    onStartupStateChanged: ((StartupLoadState) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val personal by viewModel.personal.collectAsStateWithLifecycle()
+    val startupState by viewModel.startupState.collectAsStateWithLifecycle()
+    LaunchedEffect(startupState) {
+        onStartupStateChanged?.invoke(startupState)
+    }
     val shortReelsSources by viewModel.shortReelsSources.collectAsStateWithLifecycle()
     val installedSources by viewModel.installedSources.collectAsStateWithLifecycle()
     val selectedSourceId by viewModel.selectedSourceId.collectAsStateWithLifecycle()
@@ -115,7 +143,6 @@ fun HomeScreen(
     val allSourceRows = if (showShortReelsSection) phoneRows.standard else state.feed?.rows.orEmpty()
     val sourceById = remember(installedSources) { installedSources.associateBy { it.id } }
 
-    // Keep the quick filter valid if the user uninstalls the filtered source.
     val activeFilterId = remember(selectedSourceId, allSourceRows) {
         selectedSourceId?.takeIf { id -> allSourceRows.any { it.sourceId == id } }
     }
@@ -140,7 +167,6 @@ fun HomeScreen(
         }
     }
 
-    // Drive the nav-dock collapse from this list's scroll delta.
     val nestedScroll = remember(navScrollState) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -175,14 +201,59 @@ fun HomeScreen(
             return@BoxWithConstraints
         }
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(nestedScroll),
-            contentPadding = PaddingValues(bottom = 24.dp + NavOverlayPadding),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+        val isHeroVisible by remember {
+            derivedStateOf { listState.firstVisibleItemIndex == 0 }
+        }
+        val heroCarouselState = rememberHeroCarouselState(
+            itemCount = state.feed?.hero?.size ?: 0,
+            isVisible = isHeroVisible,
+        )
+
+        val reduceMotion = LocalReduceMotion.current
+        val haptic = LocalHapticFeedback.current
+        val pullToRefreshState = rememberPullToRefreshState()
+        var thresholdHapticFired by remember { mutableStateOf(false) }
+
+        LaunchedEffect(pullToRefreshState.distanceFraction, state.isRefreshing) {
+            val pastThreshold = pullToRefreshState.distanceFraction >= 1f
+            if (pastThreshold && !state.isRefreshing && !thresholdHapticFired) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                thresholdHapticFired = true
+            } else if (!pastThreshold) {
+                thresholdHapticFired = false
+            }
+        }
+
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshing,
+            onRefresh = { viewModel.load(refresh = true) },
+            state = pullToRefreshState,
+            indicator = {
+                HomePullRefreshIndicator(
+                    state = pullToRefreshState,
+                    isRefreshing = state.isRefreshing,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 60.dp),
+                )
+            },
+            modifier = Modifier.fillMaxSize(),
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(nestedScroll)
+                    .graphicsLayer {
+                        if (!reduceMotion) {
+                            translationY = pullToRefreshState.distanceFraction
+                                .coerceIn(0f, 1.35f) * 28.dp.toPx()
+                        }
+                    },
+                contentPadding = PaddingValues(bottom = 28.dp + NavOverlayPadding),
+                verticalArrangement = Arrangement.spacedBy(26.dp),
+            ) {
             if (state.hasNoSources) {
                 item(key = "onboarding") {
                     HomeNoSourcesState(
@@ -191,7 +262,7 @@ fun HomeScreen(
                         onInstallExtensions = onInstallExtensions,
                         modifier = Modifier
                             .statusBarsPadding()
-                            .padding(top = 56.dp),
+                            .padding(top = 64.dp),
                     )
                 }
             }
@@ -205,14 +276,15 @@ fun HomeScreen(
                         onOpen = onPlayAnime,
                         onMoreInfo = onOpenAnime,
                         viewportHeight = viewportHeight,
+                        carouselState = heroCarouselState,
                     )
                 }
             }
 
-            // Quick source filter strip for instant jump/filtering across installed extensions.
+            // Disney+ style Source Hub strip
             if (!state.isLoading && filterableSources.size >= 2) {
                 item(key = "source-quick-strip") {
-                    HomeSourceQuickStrip(
+                    HomeSourceHubStrip(
                         sources = filterableSources,
                         selectedSourceId = activeFilterId,
                         horizontalPadding = sectionPadding,
@@ -237,7 +309,6 @@ fun HomeScreen(
                     item(key = "featured") {
                         WbShelfSection(
                             title = stringResource(R.string.section_featured),
-                            badge = "${featured.size}",
                             items = featured,
                             key = { it.key },
                             horizontalPadding = sectionPadding,
@@ -267,7 +338,6 @@ fun HomeScreen(
                 item(key = "mylist") {
                     WbShelfSection(
                         title = stringResource(R.string.section_my_list),
-                        badge = "${personal.myList.size}",
                         items = personal.myList,
                         key = { it.key },
                         horizontalPadding = sectionPadding,
@@ -275,6 +345,7 @@ fun HomeScreen(
                         WbPosterCard(
                             card = entry.toCard(),
                             subtitle = entry.sourceName,
+                            sharedElementKey = "poster-${entry.key}",
                             onClick = { onOpenSaved(entry) },
                             onLongClick = { viewModel.removeFromWatchlist(entry) },
                         )
@@ -282,33 +353,33 @@ fun HomeScreen(
                 }
             }
 
+            // Clean uniform editorial shelves (no giant Top-10 rank numerals)
             if (state.isLoading) {
                 items(3, key = { "skeleton-$it" }) {
                     WbSkeletonRow(horizontalPadding = sectionPadding)
                 }
             } else {
-                visibleSourceRows.forEach { row ->
-                    item(key = "row-${row.sourceId}-${row.title}") {
-                        val source = sourceById[row.sourceId]
-                        WbShelfSection(
-                            title = row.title,
-                            badge = "${row.items.size}",
-                            leadingContent = if (source != null) {
-                                { HomeSourceBadgeIcon(source = source) }
-                            } else {
-                                null
-                            },
-                            items = row.items,
-                            key = { it.key },
-                            horizontalPadding = sectionPadding,
-                            onViewAll = { onBrowseSource(row.sourceId, row.sourceName) },
-                        ) { card ->
-                            WbPosterCard(card = card, onClick = { onOpenAnime(card) })
-                        }
+                itemsIndexed(
+                    items = visibleSourceRows,
+                    key = { _, row -> "row-${row.sourceId}-${row.title}" },
+                ) { _, row ->
+                    val source = sourceById[row.sourceId]
+                    WbShelfSection(
+                        title = row.title,
+                        items = row.items,
+                        key = { it.key },
+                        horizontalPadding = sectionPadding,
+                        leadingContent = source?.let { { HomeSourceBadgeIcon(source = it) } },
+                        onViewAll = { onBrowseSource(row.sourceId, row.sourceName) },
+                    ) { card ->
+                        WbPosterCard(
+                            card = card,
+                            sharedElementKey = "poster-${card.key}",
+                            onClick = { onOpenAnime(card) },
+                        )
                     }
                 }
 
-                // When filtered to one source, surface a clean one-tap banner to open its full catalogue.
                 activeFilterId?.let { filteredId ->
                     val filteredSource = filterableSources.firstOrNull { it.id == filteredId }
                     if (filteredSource != null) {
@@ -335,58 +406,155 @@ fun HomeScreen(
                 }
             }
         }
+        }
 
-        // Floating top bar over the hero with brand mark, refresh action, and extensions shortcut.
         HomeTopBarOverlay(
             solidBackdrop = isScrolledPastHero || state.hasNoSources,
-            isRefreshing = state.isRefreshing,
             horizontalPadding = sectionPadding,
-            onRefresh = { viewModel.load(refresh = true) },
             onOpenExtensions = if (state.hasNoRepos) onOpenSettings else onInstallExtensions,
+            onOpenSearch = onOpenSearch,
+            extensionUpdateCount = extensionUpdateCount,
             modifier = Modifier.align(Alignment.TopCenter),
         )
     }
 }
 
 @Composable
-private fun HomeTopBarOverlay(
-    solidBackdrop: Boolean,
+internal fun HomePullRefreshIndicator(
+    state: PullToRefreshState,
     isRefreshing: Boolean,
-    horizontalPadding: Dp,
-    onRefresh: () -> Unit,
-    onOpenExtensions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
-    val topAlpha by animateFloatAsState(
-        targetValue = if (solidBackdrop) 0.88f else 0.56f,
-        animationSpec = tween(220),
-        label = "homeTopBarTopAlpha",
+    val reduceMotion = LocalReduceMotion.current
+    val fraction = state.distanceFraction.coerceIn(0f, 1.35f)
+    if (!isRefreshing && fraction <= 0.02f) return
+
+    val targetScale = when {
+        isRefreshing -> 1f
+        fraction >= 1f -> 1.08f
+        else -> lerp(0.55f, 1f, fraction.coerceIn(0f, 1f))
+    }
+    val animatedScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = if (reduceMotion) {
+            tween(0)
+        } else {
+            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+        },
+        label = "pullRefreshScale",
     )
-    val midAlpha by animateFloatAsState(
-        targetValue = if (solidBackdrop) 0.56f else 0.22f,
-        animationSpec = tween(220),
-        label = "homeTopBarMidAlpha",
+    val animatedAlpha by animateFloatAsState(
+        targetValue = if (isRefreshing) 1f else (fraction * 1.4f).coerceIn(0f, 1f),
+        animationSpec = tween(if (reduceMotion) 0 else 140),
+        label = "pullRefreshAlpha",
     )
-    val emblemShape = RoundedCornerShape(9.dp)
-    val actionShape = RoundedCornerShape(10.dp)
+    val offsetY = lerp(-20f, 8f, if (isRefreshing) 1f else fraction.coerceIn(0f, 1f))
+
+    val infiniteTransition = rememberInfiniteTransition(label = "pullRefreshSpin")
+    val spinAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+        ),
+        label = "pullRefreshAngle",
+    )
+    val breathingSweep by infiniteTransition.animateFloat(
+        initialValue = 70f,
+        targetValue = 260f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 680, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "pullRefreshSweep",
+    )
+
+    val trackColor = tokens.colors.borderSubtle
+    val accentColor = tokens.colors.accent
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                translationY = offsetY.dp.toPx()
+                scaleX = animatedScale
+                scaleY = animatedScale
+                alpha = animatedAlpha
+            }
+            .size(44.dp)
+            .shadow(8.dp, CircleShape, clip = false)
+            .clip(CircleShape)
+            .background(tokens.colors.surfaceElevated)
+            .border(1.dp, tokens.colors.borderDefault, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(24.dp)) {
+            val strokePx = 2.6.dp.toPx()
+            val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+            drawCircle(
+                color = if (isRefreshing) accentColor.copy(alpha = 0.20f) else trackColor,
+                style = Stroke(width = strokePx),
+            )
+            if (isRefreshing) {
+                drawArc(
+                    color = accentColor,
+                    startAngle = spinAngle,
+                    sweepAngle = breathingSweep,
+                    useCenter = false,
+                    style = stroke,
+                )
+            } else {
+                val progress = fraction.coerceIn(0f, 1f)
+                drawArc(
+                    color = accentColor,
+                    startAngle = -90f + progress * 180f,
+                    sweepAngle = progress * 300f,
+                    useCenter = false,
+                    style = stroke,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeTopBarOverlay(
+    solidBackdrop: Boolean,
+    horizontalPadding: Dp,
+    onOpenExtensions: () -> Unit,
+    onOpenSearch: (() -> Unit)? = null,
+    extensionUpdateCount: Int = 0,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.wb
+    val reduceMotion = LocalReduceMotion.current
+    val scrimProgress by animateFloatAsState(
+        targetValue = if (solidBackdrop) 1f else 0f,
+        animationSpec = WbMotion.orSnap(reduceMotion, WbMotion.defaultEffects()),
+        label = "homeTopBarScrim",
+    )
+    val bg = tokens.colors.background
+    val topAlpha = lerp(0.68f, 0.96f, scrimProgress)
+    val midAlpha = lerp(0.32f, 0.80f, scrimProgress)
+    val lowAlpha = lerp(0.08f, 0.42f, scrimProgress)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    0.0f to tokens.colors.background.copy(alpha = topAlpha),
-                    0.62f to tokens.colors.background.copy(alpha = midAlpha),
-                    1.0f to Color.Transparent,
+                    0.00f to bg.copy(alpha = topAlpha),
+                    0.50f to bg.copy(alpha = midAlpha),
+                    0.78f to bg.copy(alpha = lowAlpha),
+                    1.00f to Color.Transparent,
                 ),
             )
             .statusBarsPadding()
             .padding(
                 start = horizontalPadding,
-                end = horizontalPadding,
-                top = 10.dp,
-                bottom = 22.dp,
+                end = (horizontalPadding - 8.dp).coerceAtLeast(8.dp),
+                top = 8.dp,
+                bottom = 26.dp,
             ),
     ) {
         Row(
@@ -401,62 +569,44 @@ private fun HomeTopBarOverlay(
                 Image(
                     painter = painterResource(R.drawable.ic_watchbox_brand),
                     contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(26.dp),
                 )
-
                 Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp,
+                    text = "WATCHBOX",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 15.sp,
+                        letterSpacing = 4.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
                     color = tokens.colors.textPrimary,
                 )
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(actionShape)
-                        .background(Color.Black.copy(alpha = 0.52f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), actionShape)
-                        .clickable(enabled = !isRefreshing, onClick = onRefresh),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isRefreshing) {
-                        CircularProgressIndicator(
-                            color = tokens.colors.accent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.extensions_refresh),
-                            tint = tokens.colors.textPrimary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                if (onOpenSearch != null) {
+                    WbGlassIconButton(
+                        icon = Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.nav_search),
+                        onClick = onOpenSearch,
+                        frameless = true,
+                    )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(actionShape)
-                        .background(Color.Black.copy(alpha = 0.52f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), actionShape)
-                        .clickable(onClick = onOpenExtensions),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Extension,
+                Box(contentAlignment = Alignment.Center) {
+                    WbGlassIconButton(
+                        icon = Icons.Rounded.Extension,
                         contentDescription = stringResource(R.string.title_extensions),
-                        tint = tokens.colors.textPrimary,
-                        modifier = Modifier.size(18.dp),
+                        onClick = onOpenExtensions,
+                        frameless = true,
+                    )
+                    NavigationUpdateBadge(
+                        count = extensionUpdateCount,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 6.dp, end = 6.dp),
                     )
                 }
             }
@@ -465,115 +615,74 @@ private fun HomeTopBarOverlay(
 }
 
 @Composable
-private fun HomeSourceQuickStrip(
+private fun HomeSourceHubStrip(
     sources: List<SourceEntry>,
     selectedSourceId: Long?,
     horizontalPadding: Dp,
     onSelect: (Long?) -> Unit,
 ) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = horizontalPadding),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "filter-all") {
-            HomeSourceFilterChip(
-                label = "All",
-                selected = selectedSourceId == null,
-                onClick = { onSelect(null) },
-                leading = { tint ->
-                    Icon(
-                        imageVector = Icons.Rounded.Apps,
-                        contentDescription = null,
-                        tint = tint,
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
-            )
-        }
-
-        items(items = sources, key = { "filter-${it.id}" }) { source ->
-            HomeSourceFilterChip(
-                label = source.name,
-                selected = selectedSourceId == source.id,
-                onClick = { onSelect(source.id) },
-                leading = {
-                    ExtensionIconSlot(
-                        drawable = source.icon,
-                        iconUrl = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun HomeSourceFilterChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    leading: @Composable (Color) -> Unit,
-) {
     val tokens = MaterialTheme.wb
-    val chipShape = RoundedCornerShape(10.dp)
-
-    val bg by animateColorAsState(
-        targetValue = if (selected) tokens.colors.accent.copy(alpha = 0.18f) else tokens.colors.surfaceCard,
-        animationSpec = tween(160),
-        label = "sourceChipBg",
-    )
-    val border by animateColorAsState(
-        targetValue = if (selected) tokens.colors.accent.copy(alpha = 0.45f) else tokens.colors.borderSubtle,
-        animationSpec = tween(160),
-        label = "sourceChipBorder",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) tokens.colors.accent else tokens.colors.textSecondary,
-        animationSpec = tween(160),
-        label = "sourceChipContent",
-    )
-
-    Row(
-        modifier = Modifier
-            .clip(chipShape)
-            .background(bg)
-            .border(1.dp, border, chipShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        leading(contentColor)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) tokens.colors.textPrimary else tokens.colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            text = stringResource(R.string.home_sources_heading),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 18.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
+            ),
+            color = tokens.colors.textPrimary,
+            modifier = Modifier.padding(horizontal = horizontalPadding),
         )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "filter-all") {
+                WbSourceHubTile(
+                    label = "All",
+                    selected = selectedSourceId == null,
+                    onClick = { onSelect(null) },
+                    leading = { tint ->
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+            }
+
+            items(items = sources, key = { "filter-${it.id}" }) { source ->
+                WbSourceHubTile(
+                    label = source.name,
+                    selected = selectedSourceId == source.id,
+                    onClick = { onSelect(source.id) },
+                    leading = {
+                        ExtensionIconSlot(
+                            drawable = source.icon,
+                            iconUrl = null,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                        )
+                    },
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun HomeSourceBadgeIcon(source: SourceEntry) {
-    val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(8.dp)
-    Box(
+    ExtensionIconSlot(
+        drawable = source.icon,
+        iconUrl = null,
         modifier = Modifier
-            .size(26.dp)
-            .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        ExtensionIconSlot(
-            drawable = source.icon,
-            iconUrl = null,
-            modifier = Modifier.size(18.dp),
-        )
-    }
+            .size(22.dp)
+            .clip(RoundedCornerShape(6.dp)),
+    )
 }
 
 @Composable
@@ -584,75 +693,63 @@ private fun HomeFilteredBrowseCard(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
-    val cardShape = RoundedCornerShape(14.dp)
-    val buttonShape = RoundedCornerShape(10.dp)
+    val cardShape = RoundedCornerShape(16.dp)
 
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, cardShape)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .background(tokens.colors.surfaceContainerLow)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        HomeSourceBadgeIcon(source = source)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Explore all of ${source.name}",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = tokens.colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "Browse Popular, Latest & filters",
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.colors.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(
-                modifier = Modifier
-                    .clip(buttonShape)
-                    .background(tokens.colors.surfaceElevated)
-                    .border(1.dp, tokens.colors.borderSubtle, buttonShape)
-                    .clickable(onClick = onReset)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-            ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            HomeSourceBadgeIcon(source = source)
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "All",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = tokens.colors.textSecondary,
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .clip(buttonShape)
-                    .background(tokens.colors.accent)
-                    .clickable(onClick = onBrowse)
-                    .padding(start = 11.dp, end = 7.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "Browse",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Explore all of ${source.name}",
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = tokens.colors.onAccent,
+                    color = tokens.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = tokens.colors.onAccent,
-                    modifier = Modifier.size(16.dp),
+                Text(
+                    text = "Browse Popular, Latest & filters",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WbGlassButton(
+                label = "All Hubs",
+                onClick = onReset,
+                modifier = Modifier.weight(1f),
+            )
+            WbPillButton(
+                label = "Browse Catalog",
+                onClick = onBrowse,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = tokens.colors.heroOnPrimaryCta,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                modifier = Modifier.weight(1.3f),
+            )
         }
     }
 }
@@ -679,12 +776,8 @@ private fun HomeNoSourcesState(
     )
 }
 
-/**
- * Revamped Continue Watching rail: landscape cinema resume cards with episode badge,
- * watched percentage tag, accent Play tile, and progress bar.
- */
 @Composable
-private fun ContinueWatchingSection(
+internal fun ContinueWatchingSection(
     entries: List<WatchHistoryEntry>,
     horizontalPadding: Dp,
     onResume: (WatchHistoryEntry) -> Unit,
@@ -697,7 +790,6 @@ private fun ContinueWatchingSection(
     ) {
         WbShelfHeader(
             title = stringResource(R.string.section_continue_watching),
-            badge = "${entries.size}",
             modifier = Modifier.padding(horizontal = horizontalPadding),
         )
 
@@ -706,154 +798,13 @@ private fun ContinueWatchingSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(items = entries, key = { it.key }) { entry ->
-                ContinueWatchingCard(
+                WbContinueCard(
                     entry = entry,
                     onClick = { onResume(entry) },
                     onLongClick = { onRemove(entry) },
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun ContinueWatchingCard(
-    entry: WatchHistoryEntry,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-) {
-    val tokens = MaterialTheme.wb
-    val cardWidth = PosterMetrics.LandscapeWidth * 1.22f
-    val cardHeight = cardWidth / PosterMetrics.LANDSCAPE_ASPECT
-    val cardShape = RoundedCornerShape(14.dp)
-    val badgeShape = RoundedCornerShape(6.dp)
-    val percent = (entry.progress * 100f).roundToInt().coerceIn(1, 99)
-
-    Column(
-        modifier = Modifier.width(cardWidth),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(cardHeight)
-                .clip(cardShape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, cardShape)
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        ) {
-            WbAsyncImage(
-                url = entry.posterUrl,
-                contentDescription = entry.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                fallbackLabel = entry.title,
-            )
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(cardHeight * 0.58f)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)),
-                        ),
-                    ),
-            )
-
-            // Top-start episode tag
-            entry.episodeLabel.takeIf { it.isNotBlank() }?.let { label ->
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .clip(badgeShape)
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), badgeShape)
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = label,
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            // Top-end percent badge
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .clip(badgeShape)
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), badgeShape)
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-            ) {
-                Text(
-                    text = "$percent%",
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = tokens.colors.accent,
-                    maxLines = 1,
-                )
-            }
-
-            // Bottom progress strip + crisp accent Play tile
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = entry.sourceName.ifBlank { "Resume" },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.82f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(tokens.colors.accent),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = stringResource(R.string.action_play),
-                            tint = tokens.colors.onAccent,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                WbProgressBar(progress = entry.progress, modifier = Modifier.fillMaxWidth())
-            }
-        }
-
-        Text(
-            text = entry.title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = tokens.colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 

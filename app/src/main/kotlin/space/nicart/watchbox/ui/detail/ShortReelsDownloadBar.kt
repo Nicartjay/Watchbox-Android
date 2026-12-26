@@ -1,7 +1,6 @@
 package space.nicart.watchbox.ui.detail
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,17 +39,16 @@ internal fun ShortReelsDownloadBar(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
-    val cardShape = RoundedCornerShape(14.dp)
-    val buttonShape = RoundedCornerShape(10.dp)
+    val cardShape = RoundedCornerShape(16.dp)
+    val buttonShape = RoundedCornerShape(999.dp)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(bottom = 16.dp)
             .clip(cardShape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, cardShape)
-            .padding(14.dp),
+            .background(tokens.colors.surfaceContainerLow)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
@@ -62,8 +60,8 @@ internal fun ShortReelsDownloadBar(
                 enabled = !state.isRunning && episodeCount > 0,
                 shape = buttonShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = tokens.colors.accent,
-                    contentColor = tokens.colors.onAccent,
+                    containerColor = tokens.colors.heroPrimaryCta,
+                    contentColor = tokens.colors.heroOnPrimaryCta,
                 ),
             ) {
                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -93,10 +91,10 @@ internal fun ShortReelsDownloadBar(
                 progress = { if (state.total > 0) state.processed.toFloat() / state.total else 0f },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp)),
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp)),
                 color = tokens.colors.accent,
-                trackColor = tokens.colors.surfaceElevated,
+                trackColor = tokens.colors.surfaceContainerHigh,
             )
             Text(
                 text = stringResource(R.string.download_short_reels_preparing, state.processed, state.total),

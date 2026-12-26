@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Resolves the viewer's country for region-specific data.
@@ -43,22 +44,24 @@ class CountryResolver(private val client: HttpClient) {
         return resolved
     }
 
-    private suspend fun fromNetwork(): String? = runCatching {
-        val response = client.get(TRACE_URL)
-        if (!response.status.isSuccess()) return null
+    private suspend fun fromNetwork(): String? = withTimeoutOrNull(2_000L) {
+        runCatching {
+            val response = client.get(TRACE_URL)
+            if (!response.status.isSuccess()) return@withTimeoutOrNull null
 
-        // A flat `key=value` list, one per line. Parsed by prefix rather than split into a
-        // map, because the endpoint adds fields over time and only one is wanted.
-        response.bodyAsText()
-            .lineSequence()
-            .firstOrNull { it.startsWith("loc=") }
-            ?.removePrefix("loc=")
-            ?.trim()
-            ?.takeIf { it.length == 2 }
-            ?.uppercase()
-    }.onFailure {
-        android.util.Log.d(TAG, "country lookup failed: ${it::class.java.simpleName}")
-    }.getOrNull()
+            // A flat `key=value` list, one per line. Parsed by prefix rather than split into a
+            // map, because the endpoint adds fields over time and only one is wanted.
+            response.bodyAsText()
+                .lineSequence()
+                .firstOrNull { it.startsWith("loc=") }
+                ?.removePrefix("loc=")
+                ?.trim()
+                ?.takeIf { it.length == 2 }
+                ?.uppercase()
+        }.onFailure {
+            android.util.Log.d(TAG, "country lookup failed: ${it::class.java.simpleName}")
+        }.getOrNull()
+    }
 
     /**
      * The locale's country, or US.

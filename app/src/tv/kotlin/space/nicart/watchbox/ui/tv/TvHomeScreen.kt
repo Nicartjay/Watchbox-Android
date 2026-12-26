@@ -1,5 +1,11 @@
 package space.nicart.watchbox.ui.tv
 
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.LocalReduceMotion
+import space.nicart.watchbox.core.ui.WbMotion
+import space.nicart.watchbox.core.ui.tvParallaxContent
+import space.nicart.watchbox.core.ui.wbType
+
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -23,10 +29,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -39,10 +46,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -271,7 +276,6 @@ fun TvHomeScreen(
             heroHeight = viewportHeight,
             hero = {
                 TvHeroPage(
-                    selectedSource = state.selected,
                     card = heroCard,
                     isPlayResolving = (playRequest as? TvPlayRequest.Resolving)
                         ?.cardKey == heroCard?.key,
@@ -392,7 +396,6 @@ private fun TvBackdrop(card: AnimeCard?, fade: Float) {
 
 @Composable
 private fun TvHeroPage(
-    selectedSource: SourceEntry?,
     card: AnimeCard?,
     isPlayResolving: Boolean,
     onPlay: () -> Unit,
@@ -423,16 +426,6 @@ private fun TvHeroPage(
             .fillMaxSize()
             .onFocusChanged { onFocusChanged(it.hasFocus) },
     ) {
-        // Top status-bar-safe context strip showing the active source icon and name.
-        TvHeroTopBar(
-            source = selectedSource,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(top = 18.dp),
-        )
-
         Crossfade(
             targetState = card,
             animationSpec = tween(durationMillis = BACKDROP_FADE_MS),
@@ -464,75 +457,6 @@ private fun TvHeroPage(
                 .align(Alignment.BottomStart)
                 .padding(bottom = HERO_DOTS_BOTTOM),
         )
-    }
-}
-
-@Composable
-private fun TvHeroTopBar(
-    source: SourceEntry?,
-    modifier: Modifier = Modifier,
-) {
-    val tokens = MaterialTheme.wb
-    val chipShape = RoundedCornerShape(10.dp)
-
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Start,
-    ) {
-        if (source != null) {
-            Row(
-                modifier = Modifier
-                    .clip(chipShape)
-                    .background(Color.Black.copy(alpha = 0.56f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), chipShape)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(tokens.colors.surfaceElevated),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ExtensionIconSlot(
-                        drawable = source.icon,
-                        iconUrl = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Text(
-                    text = source.name,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = tokens.colors.textPrimary,
-                    maxLines = 1,
-                )
-                if (source.lang.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(tokens.colors.accent.copy(alpha = 0.18f))
-                            .border(
-                                1.dp,
-                                tokens.colors.accent.copy(alpha = 0.36f),
-                                RoundedCornerShape(5.dp),
-                            )
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = source.lang.uppercase(),
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = tokens.colors.accent,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -623,25 +547,44 @@ private fun TvHeroPlaceholder(
 @Composable
 private fun TvHeroTitle(card: AnimeCard, modifier: Modifier = Modifier) {
     val tokens = MaterialTheme.wb
+    val eyebrow = card.genres.take(2)
+        .takeIf { it.isNotEmpty() }
+        ?.joinToString(" · ")
+        ?.uppercase()
+        .orEmpty()
 
-    Column(modifier = modifier.fillMaxWidth(0.54f)) {
-        if (card.logoUrl != null) {
+    Column(modifier = modifier.fillMaxWidth(0.56f)) {
+        if (eyebrow.isNotBlank()) {
+            Text(
+                text = eyebrow,
+                style = MaterialTheme.wbType.eyebrow,
+                color = tokens.colors.textSecondary.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+
+        if (!card.logoUrl.isNullOrBlank()) {
             WbAsyncImage(
                 url = card.logoUrl,
                 contentDescription = card.title,
                 contentScale = ContentScale.Fit,
-                alignment = Alignment.CenterStart,
+                alignment = Alignment.BottomStart,
                 transparentPlaceholder = true,
                 modifier = Modifier
-                    .fillMaxWidth(0.88f)
-                    .height(HERO_LOGO_HEIGHT),
+                    .widthIn(max = 360.dp)
+                    .heightIn(max = 110.dp),
             )
         } else {
             Text(
                 text = card.title,
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-0.5).sp,
+                style = MaterialTheme.typography.displayMedium.copy(
+                    fontSize = 44.sp,
+                    lineHeight = 48.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                ),
                 color = tokens.colors.textPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -651,30 +594,6 @@ private fun TvHeroTitle(card: AnimeCard, modifier: Modifier = Modifier) {
         Spacer(Modifier.height(12.dp))
 
         TvHeroFacts(card = card)
-
-        if (card.genres.isNotEmpty()) {
-            Spacer(Modifier.height(9.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                val genreShape = RoundedCornerShape(7.dp)
-                card.genres.take(MAX_TV_HERO_GENRES).forEach { genre ->
-                    Box(
-                        modifier = Modifier
-                            .clip(genreShape)
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), genreShape)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = genre,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = tokens.colors.textPrimary.copy(alpha = 0.88f),
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
 
         if (card.overview.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
@@ -689,69 +608,53 @@ private fun TvHeroTitle(card: AnimeCard, modifier: Modifier = Modifier) {
     }
 }
 
-/** Soft-rounded score / year / type tags for the TV spotlight. */
+/** Quiet dot-separated Hulu/Apple TV editorial metadata line for the TV spotlight. */
 @Composable
 private fun TvHeroFacts(card: AnimeCard) {
     val tokens = MaterialTheme.wb
-
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        card.ratingPercent?.let { percent ->
-            TvHeroTag(
-                label = "$percent%",
-                icon = Icons.Rounded.Star,
-                tint = tokens.colors.warning,
-                borderColor = tokens.colors.warning.copy(alpha = 0.38f),
-                backgroundColor = tokens.colors.warning.copy(alpha = 0.15f),
-            )
-        }
-
-        card.year?.takeIf { it.isNotBlank() }?.let { year ->
-            TvHeroTag(label = year, icon = Icons.Rounded.CalendarMonth)
-        }
-
-        TvHeroTag(
-            label = if (card.isMovie) {
-                stringResource(R.string.hero_type_movie)
-            } else {
-                stringResource(R.string.hero_type_series)
-            },
-            icon = Icons.Rounded.Tv,
-        )
+    val typeText = if (card.isMovie) {
+        stringResource(R.string.hero_type_movie)
+    } else {
+        stringResource(R.string.hero_type_series)
     }
-}
-
-@Composable
-private fun TvHeroTag(
-    label: String,
-    icon: ImageVector,
-    tint: Color? = null,
-    borderColor: Color = Color.White.copy(alpha = 0.16f),
-    backgroundColor: Color = Color.Black.copy(alpha = 0.48f),
-) {
-    val tokens = MaterialTheme.wb
-    val tagShape = RoundedCornerShape(8.dp)
+    val tail = listOfNotNull(
+        card.year?.takeIf { it.isNotBlank() },
+        typeText,
+    ).joinToString("  ·  ")
 
     Row(
-        modifier = Modifier
-            .clip(tagShape)
-            .background(backgroundColor)
-            .border(1.dp, borderColor, tagShape)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint ?: tokens.colors.textPrimary.copy(alpha = 0.9f),
-            modifier = Modifier.size(15.dp),
-        )
+        card.ratingPercent?.let { percent ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = null,
+                    tint = tokens.colors.warning,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "$percent%",
+                    style = MaterialTheme.wbType.tabularMd,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.colors.textPrimary,
+                )
+            }
+            Text(
+                text = "·",
+                style = MaterialTheme.typography.titleSmall,
+                color = tokens.colors.textMuted,
+            )
+        }
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = tint ?: tokens.colors.textPrimary.copy(alpha = 0.92f),
-            maxLines = 1,
+            text = tail,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+            color = tokens.colors.textSecondary,
         )
     }
 }
@@ -781,8 +684,8 @@ private fun TvHeroActions(
                 .onFocusChanged { if (it.isFocused) onInteraction() }
                 .adaptiveFocus(detailsInteraction, HERO_BUTTON_SHAPE)
                 .clip(HERO_BUTTON_SHAPE)
-                .background(Color.Black.copy(alpha = 0.50f))
-                .border(1.dp, Color.White.copy(alpha = 0.26f), HERO_BUTTON_SHAPE)
+                .background(Color.Black.copy(alpha = 0.44f))
+                .border(1.dp, tokens.colors.borderDefault, HERO_BUTTON_SHAPE)
                 .clickable(
                     interactionSource = detailsInteraction,
                     indication = null,
@@ -801,7 +704,7 @@ private fun TvHeroActions(
             Text(
                 text = stringResource(R.string.tv_hero_details),
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = tokens.colors.textPrimary,
             )
         }
@@ -816,20 +719,20 @@ private fun TvHeroActions(
                     borderColor = Color.White,
                 )
                 .clip(HERO_BUTTON_SHAPE)
-                .background(tokens.colors.accent)
+                .background(tokens.colors.heroPrimaryCta)
                 .restoreFocusIfOpened(isOpened, onFocusRestored)
                 .clickable(
                     interactionSource = playInteraction,
                     indication = null,
                     onClick = onPlay,
                 )
-                .padding(horizontal = 26.dp),
+                .padding(horizontal = 28.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (isPlayResolving) {
                 CircularProgressIndicator(
-                    color = tokens.colors.onAccent,
+                    color = tokens.colors.heroOnPrimaryCta,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(HERO_BUTTON_ICON),
                 )
@@ -837,7 +740,7 @@ private fun TvHeroActions(
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = null,
-                    tint = tokens.colors.onAccent,
+                    tint = tokens.colors.heroOnPrimaryCta,
                     modifier = Modifier.size(HERO_BUTTON_ICON + 2.dp),
                 )
             }
@@ -845,7 +748,7 @@ private fun TvHeroActions(
                 text = stringResource(R.string.action_play),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = tokens.colors.onAccent,
+                color = tokens.colors.heroOnPrimaryCta,
             )
         }
     }
@@ -1165,7 +1068,7 @@ private fun TvGridPortraitCard(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val cardShape = RoundedCornerShape(12.dp)
+    val cardShape = RoundedCornerShape(WbTokens.Radius.poster)
 
     Column(
         modifier = Modifier.padding(start = 0.dp),
@@ -1178,8 +1081,7 @@ private fun TvGridPortraitCard(
                 // Before clip: clipping first would cut the scaled edge and the outline.
                 .tvFocusable(interaction, cardShape)
                 .clip(cardShape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle.copy(alpha = 0.72f), cardShape)
+                .background(tokens.colors.surfaceContainerHigh)
                 .restoreFocusIfOpened(isOpened, onFocusRestored)
                 .clickable(
                     interactionSource = interaction,
@@ -1192,7 +1094,9 @@ private fun TvGridPortraitCard(
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
                 fallbackLabel = card.title,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
 
             card.ratingPercent?.let { percent ->
@@ -1205,14 +1109,23 @@ private fun TvGridPortraitCard(
             }
         }
 
+        val caption = card.genres.firstOrNull()?.takeIf { it.isNotBlank() } ?: card.year
         Text(
             text = card.title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.wbType.editorialCardTitle,
             color = tokens.colors.textPrimary,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!caption.isNullOrBlank()) {
+            Text(
+                text = caption,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -1269,7 +1182,7 @@ private fun TvPortraitCard(
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
     val width = POSTER_WIDTH * LocalPosterScale.current
-    val cardShape = RoundedCornerShape(12.dp)
+    val cardShape = RoundedCornerShape(WbTokens.Radius.poster)
 
     Column(
         modifier = Modifier.width(width),
@@ -1282,8 +1195,7 @@ private fun TvPortraitCard(
                 // Before clip: clipping first would cut the scaled edge and the outline.
                 .tvFocusable(interaction, cardShape)
                 .clip(cardShape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle.copy(alpha = 0.72f), cardShape)
+                .background(tokens.colors.surfaceContainerHigh)
                 .restoreFocusIfOpened(isOpened, onFocusRestored)
                 .clickable(
                     interactionSource = interaction,
@@ -1296,7 +1208,9 @@ private fun TvPortraitCard(
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
                 fallbackLabel = card.title,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
 
             card.ratingPercent?.let { percent ->
@@ -1310,21 +1224,16 @@ private fun TvPortraitCard(
 
             if (rank != null) {
                 val topThree = rank <= 3
-                val rankShape = RoundedCornerShape(6.dp)
+                val rankShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
                         .clip(rankShape)
                         .background(
-                            if (topThree) tokens.colors.accent else Color.Black.copy(alpha = 0.74f),
+                            if (topThree) tokens.colors.accent else Color.Black.copy(alpha = 0.72f),
                         )
-                        .border(
-                            1.dp,
-                            if (topThree) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.16f),
-                            rankShape,
-                        )
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = "#$rank",
@@ -1337,14 +1246,23 @@ private fun TvPortraitCard(
             }
         }
 
+        val caption = card.genres.firstOrNull()?.takeIf { it.isNotBlank() } ?: card.year
         Text(
             text = card.title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.wbType.editorialCardTitle,
             color = tokens.colors.textPrimary,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!caption.isNullOrBlank()) {
+            Text(
+                text = caption,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 
     TvFocusReporter(interaction = interaction, onFocused = onFocus)
@@ -1437,8 +1355,8 @@ private fun TvContinueCard(
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
     val width = CONTINUE_CARD_WIDTH * LocalPosterScale.current
-    val cardShape = RoundedCornerShape(12.dp)
-    val badgeShape = RoundedCornerShape(6.dp)
+    val cardShape = RoundedCornerShape(WbTokens.Radius.landscapeCard)
+    val badgeShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
     val percent = (entry.progress * 100f).roundToInt().coerceIn(1, 99)
 
     Column(
@@ -1452,8 +1370,7 @@ private fun TvContinueCard(
                 // Before clip: clipping first would cut the scaled edge and the outline.
                 .tvFocusable(interaction, cardShape)
                 .clip(cardShape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, cardShape)
+                .background(tokens.colors.surfaceContainerHigh)
                 .combinedClickable(
                     interactionSource = interaction,
                     indication = null,
@@ -1466,7 +1383,9 @@ private fun TvContinueCard(
                 contentDescription = entry.title,
                 contentScale = ContentScale.Crop,
                 fallbackLabel = entry.title,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
 
             Box(
@@ -1487,9 +1406,8 @@ private fun TvContinueCard(
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                         .clip(badgeShape)
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), badgeShape)
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
                     Text(
                         text = label,
@@ -1508,9 +1426,8 @@ private fun TvContinueCard(
                     .align(Alignment.TopEnd)
                     .padding(8.dp)
                     .clip(badgeShape)
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), badgeShape)
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
             ) {
                 Text(
                     text = "$percent%",
@@ -1621,7 +1538,7 @@ private const val HERO_ARTWORK_GRACE_MS = 900L
 
 private val HERO_BUTTON_HEIGHT = 48.dp
 private val HERO_BUTTON_ICON = 20.dp
-private val HERO_BUTTON_SHAPE = RoundedCornerShape(12.dp)
+private val HERO_BUTTON_SHAPE = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
 private const val MAX_TV_HERO_GENRES = 3
 

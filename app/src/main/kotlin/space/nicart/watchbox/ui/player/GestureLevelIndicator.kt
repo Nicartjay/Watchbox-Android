@@ -1,5 +1,9 @@
 package space.nicart.watchbox.ui.player
 
+import space.nicart.watchbox.core.ui.GlassVariant
+import space.nicart.watchbox.core.ui.LiquidGlassSurface
+import space.nicart.watchbox.core.ui.WbTokens
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -52,8 +56,8 @@ fun GestureLevelIndicator(
     val displayedGesture = retainedLevelGesture(lastGesture, gesture)
     SideEffect { lastGesture = displayedGesture }
 
-    val cardShape = RoundedCornerShape(14.dp)
-    val barShape = RoundedCornerShape(3.dp)
+    val cardShape = RoundedCornerShape(WbTokens.Radius.sheet)
+    val barShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     AnimatedVisibility(
         visible = gesture != VerticalGesture.NONE,
@@ -61,48 +65,49 @@ fun GestureLevelIndicator(
         exit = fadeOut(tween(240)),
         modifier = modifier,
     ) {
-        Column(
-            modifier = Modifier
-                .clip(cardShape)
-                .background(Color.Black.copy(alpha = 0.76f))
-                .border(1.dp, Color.White.copy(alpha = 0.16f), cardShape)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        LiquidGlassSurface(
+            shape = cardShape,
+            variant = GlassVariant.Regular,
         ) {
-            Icon(
-                imageVector = when {
-                    displayedGesture == VerticalGesture.BRIGHTNESS -> Icons.Rounded.Brightness6
-                    level <= 0.01f -> Icons.AutoMirrored.Rounded.VolumeMute
-                    else -> Icons.AutoMirrored.Rounded.VolumeUp
-                },
-                contentDescription = null,
-                tint = tokens.colors.accent,
-                modifier = Modifier.size(26.dp),
-            )
-
-            Text(
-                text = "${(level.coerceIn(0f, 1f) * 100).roundToInt()}%",
-                style = type.titleSm,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-            )
-
-            Box(
-                modifier = Modifier
-                    .width(5.dp)
-                    .height(68.dp)
-                    .clip(barShape)
-                    .background(Color.White.copy(alpha = 0.22f)),
-                contentAlignment = Alignment.BottomCenter,
+            Column(
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Icon(
+                    imageVector = when {
+                        displayedGesture == VerticalGesture.BRIGHTNESS -> Icons.Rounded.Brightness6
+                        level <= 0.01f -> Icons.AutoMirrored.Rounded.VolumeMute
+                        else -> Icons.AutoMirrored.Rounded.VolumeUp
+                    },
+                    contentDescription = null,
+                    tint = tokens.colors.accent,
+                    modifier = Modifier.size(26.dp),
+                )
+
+                Text(
+                    text = "${(level.coerceIn(0f, 1f) * 100).roundToInt()}%",
+                    style = type.tabularMd,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(level.coerceIn(0f, 1f))
+                        .width(5.dp)
+                        .height(68.dp)
                         .clip(barShape)
-                        .background(tokens.colors.accent),
-                )
+                        .background(Color.White.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(level.coerceIn(0f, 1f))
+                            .clip(barShape)
+                            .background(tokens.colors.accent),
+                    )
+                }
             }
         }
     }

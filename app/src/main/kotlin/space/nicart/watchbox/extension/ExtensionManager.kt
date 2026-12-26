@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import space.nicart.watchbox.extension.loader.ExtensionLoader
 import space.nicart.watchbox.data.local.ExtensionRepo
 import space.nicart.watchbox.extension.model.Extension
+import space.nicart.watchbox.extension.model.InstallStep
 import space.nicart.watchbox.extension.model.LoadResult
 
 /**
@@ -39,6 +40,8 @@ class ExtensionManager(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val reloadMutex = Mutex()
+    private val autoUpdateMutex = Mutex()
+    private val attemptedAutoUpdates = mutableSetOf<Pair<String, Long>>()
 
     private val _installed = MutableStateFlow<List<Extension.Installed>>(emptyList())
     val installed: StateFlow<List<Extension.Installed>> = _installed.asStateFlow()
@@ -58,6 +61,10 @@ class ExtensionManager(
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+
+    /** True once the initial installed-extension scan has completed at least once. */
+    private val _installedLoaded = MutableStateFlow(false)
+    val installedLoaded: StateFlow<Boolean> = _installedLoaded.asStateFlow()
 
     /** All catalogue sources from every installed extension, keyed by source id. */
     val sources: StateFlow<Map<Long, AnimeSource>>
@@ -131,6 +138,7 @@ class ExtensionManager(
             reconcileUpdates()
         } finally {
             _isLoading.value = false
+            _installedLoaded.value = true
         }
     }
 
@@ -261,6 +269,42 @@ class ExtensionManager(
 
     fun install(extension: Extension.Available) = installer.install(extension)
 
+    /**
+     * Automatically downloads and installs every pending extension update once per
+     * `(pkgName, versionCode)` pair in the current session, then reloads installed extensions
+     * when at least one update succeeds.
+     */
+    suspend fun updateAllAvailable(): Int = autoUpdateMutex.withLock {
+        val targets = pendingExtensionUpdates(
+            installed = _installed.value,
+            available = _available.value,
+            attempted = attemptedAutoUpdates,
+        )
+        if (targets.isEmpty()) return@withLock 0
+
+        var updated = 0
+        for (remote in targets) {
+            attemptedAutoUpdates += remote.pkgName to remote.versionCode
+            var installed = false
+            installer.install(remote).collect { step ->
+                when (step) {
+                    InstallStep.Installed -> installed = true
+                    InstallStep.Error -> Log.w(
+                        TAG,
+                        "auto-update failed for ${remote.pkgName}: ${installer.lastError}",
+                    )
+                    else -> Unit
+                }
+            }
+            if (installed) updated++
+        }
+
+        if (updated > 0) {
+            reloadInstalled()
+        }
+        updated
+    }
+
     suspend fun uninstall(pkgName: String): Boolean {
         val removed = installer.uninstall(pkgName)
         if (removed) reloadInstalled()
@@ -268,6 +312,28 @@ class ExtensionManager(
     }
 
     val lastInstallError: String? get() = installer.lastError
+}
+
+/**
+ * Resolves the available remote builds that should be auto-installed for [installed] extensions
+ * flagged with `hasUpdate`, skipping any `(pkgName, versionCode)` pair already tried in [attempted].
+ */
+internal fun pendingExtensionUpdates(
+    installed: List<Extension.Installed>,
+    available: List<Extension.Available>,
+    attempted: Set<Pair<String, Long>> = emptySet(),
+): List<Extension.Available> {
+    if (installed.isEmpty() || available.isEmpty()) return emptyList()
+    val availableByPkg = available.associateBy { it.pkgName }
+    return installed
+        .filter { it.hasUpdate }
+        .mapNotNull { ext ->
+            val remote = availableByPkg[ext.pkgName] ?: return@mapNotNull null
+            val isNewer = remote.versionCode > ext.versionCode || remote.libVersion > ext.libVersion
+            if (!isNewer) return@mapNotNull null
+            if ((remote.pkgName to remote.versionCode) in attempted) return@mapNotNull null
+            remote
+        }
 }
 
 /**

@@ -1,5 +1,6 @@
 package space.nicart.watchbox.ui.detail
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,7 +46,10 @@ import space.nicart.watchbox.ui.components.WbOverlayButtonSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.MaterialTheme
+import space.nicart.watchbox.ui.components.WbGlassIconButton
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -61,10 +66,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.nicart.watchbox.core.ui.LocalLayoutMetrics
+import space.nicart.watchbox.core.ui.LocalReduceMotion
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.extension.model.Extension
 import space.nicart.watchbox.core.ui.tvInitialFocus
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.ui.WatchBoxDynamicThemeOverride
 import space.nicart.watchbox.domain.AnimeCard
 import space.nicart.watchbox.domain.EpisodeEntry
 import space.nicart.watchbox.ui.components.NavOverlayPadding
@@ -88,6 +95,9 @@ import androidx.media3.common.util.UnstableApi
 import space.nicart.watchbox.ui.download.DownloadDeleteDialog
 import space.nicart.watchbox.ui.download.DownloadDeleteTarget
 import space.nicart.watchbox.data.local.DownloadState
+import space.nicart.watchbox.data.remote.TmdbPerson
+import space.nicart.watchbox.domain.Studio
+import space.nicart.watchbox.ui.download.BatchSeriesDownloadButton
 import space.nicart.watchbox.ui.download.EpisodeDownloadButton
 import space.nicart.watchbox.domain.AnimeDetail
 
@@ -110,6 +120,8 @@ fun DetailScreen(
     extensionForSource: (Long) -> Extension.Installed? = { null },
     onPlay: (episode: EpisodeEntry, resumeMs: Long) -> Unit,
     onOpenAnime: (AnimeCard) -> Unit,
+    onOpenPerson: (TmdbPerson) -> Unit = {},
+    onOpenStudio: (Studio) -> Unit = {},
     modifier: Modifier = Modifier,
     /**
      * Start playback as soon as the episode list is known.
@@ -122,6 +134,7 @@ fun DetailScreen(
     val downloadStatus by viewModel.downloadStatus.collectAsStateWithLifecycle()
     val downloadPicker by viewModel.picker.collectAsStateWithLifecycle()
     val automaticDownload by viewModel.automaticDownload.collectAsStateWithLifecycle()
+    val batchDownload by viewModel.batchDownload.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     // Asked for the first time a download is started, not on arrival.
@@ -175,6 +188,7 @@ fun DetailScreen(
 
     // Reviews are phone-only, so the layout has to know which it is.
     val isFocusDriven = LocalLayoutMetrics.current.isFocusDriven
+    val reduceMotion = LocalReduceMotion.current
 
     // Fires once per back-stack entry, not once per composition: navigating to the
     // player disposes this composable while leaving DetailViewModel and saved state
@@ -207,6 +221,22 @@ fun DetailScreen(
     // The toggle waits on this. Before a frame has rendered there is no video to silence,
     // and the trailer may yet fail outright and never appear at all.
     var trailerPlaying by remember(state.trailer?.url) { mutableStateOf(false) }
+
+    // Inline 30-second soundtrack preview player: stops trailer sound when a track plays,
+    // and pauses itself if the user unmutes the hero trailer or starts an episode.
+    val soundtrackPlayer = rememberSoundtrackPreviewPlayer(
+        resetKey = state.detail?.key,
+        onStartPlaying = { trailerMuted = true },
+    )
+    LaunchedEffect(trailerMuted) {
+        if (!trailerMuted) soundtrackPlayer.pause()
+    }
+    val playEpisode: (EpisodeEntry, Long) -> Unit = remember(onPlay, soundtrackPlayer) {
+        { episode, resumeMs ->
+            soundtrackPlayer.stop()
+            onPlay(episode, resumeMs)
+        }
+    }
 
     // Where Down from the overlay controls lands.
     //
@@ -309,14 +339,11 @@ fun DetailScreen(
         // be showing along that line, which for a subtitled trailer is a line of someone
         // else's captions. Taking the whole height leaves the artwork no visible edge and
         // puts the copy and actions over it, which is what the hero was imitating.
-        val heroHeight = if (usesWideHero) {
-            maxHeight.coerceAtLeast(360.dp)
-        } else {
-            detailHeroHeight(maxWidth, isTablet)
-        }
+        val heroHeight = maxHeight.coerceAtLeast(360.dp)
 
         val detail = state.detail
-        val hasMorphableLogo = detail?.logoUrl != null
+        // Editorial serif title renders directly in the hero, so PNG logo morphing is off.
+        val hasMorphableLogo = false
 
         // Reset measured logo anchor rects whenever title or window geometry changes (e.g. fold/unfold).
         var heroLogoRestRect by remember(detail?.key, maxWidth, maxHeight, usesWideHero) {
@@ -333,6 +360,13 @@ fun DetailScreen(
                 } else {
                     with(density) { heroHeight.toPx() }
                 }
+            }
+        }
+        val cinemaMode = trailerPlaying && !trailerMuted
+        BackHandler(enabled = cinemaMode) { trailerMuted = true }
+        LaunchedEffect(cinemaMode, scrollOffset > 48f) {
+            if (cinemaMode && scrollOffset > 48f) {
+                trailerMuted = true
             }
         }
         val logoMorphProgress by remember(heroLogoRestRect, headerLogoRect, heroHeight) {
@@ -358,6 +392,11 @@ fun DetailScreen(
                     val threshold = with(density) { (heroHeight - 120.dp).toPx() }.coerceAtLeast(1f)
                     if (listState.firstVisibleItemIndex > 0) {
                         1f
+                    } else if (usesWideHero) {
+                        // Wait until the wide hero's logo clears the top bar before revealing the
+                        // floating header so the header never cuts across the hero logo with a dark bar.
+                        val raw = (scrollOffset / threshold).coerceIn(0f, 1f)
+                        ((raw - 0.55f) / 0.45f).coerceIn(0f, 1f)
                     } else {
                         (scrollOffset / threshold).coerceIn(0f, 1f)
                     }
@@ -409,7 +448,7 @@ fun DetailScreen(
         val chromeAlpha by animateFloatAsState(
             targetValue = if (chromeVisible) 1f else 0f,
             animationSpec = tween(
-                if (chromeVisible) CHROME_FADE_IN_MS else CHROME_FADE_OUT_MS,
+                if (reduceMotion) 0 else if (chromeVisible) CHROME_FADE_IN_MS else CHROME_FADE_OUT_MS,
             ),
             label = "detailChromeFade",
         )
@@ -435,6 +474,18 @@ fun DetailScreen(
             detail?.sourceId?.let { extensionForSource(it)?.icon }
         }
 
+        val heroArtworkUrl = if (usesWideHero) detail?.heroImage else (detail?.posterUrl ?: detail?.heroImage)
+        val dynamicTokens = rememberDynamicDetailTokens(
+            imageUrl = heroArtworkUrl,
+            baseTokens = MaterialTheme.wb,
+        )
+
+        WatchBoxDynamicThemeOverride(tokens = dynamicTokens) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.wb.colors.background),
+        ) {
         when {
             state.isLoading && detail == null -> WbLoading()
 
@@ -447,10 +498,12 @@ fun DetailScreen(
             )
 
             else -> {
+                val sectionBg = MaterialTheme.wb.colors.background
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(sectionBg)
                         // Applied to the list rather than the screen: the back button
                         // is overlaid outside it, so a group spanning both traps focus
                         // on the button with no route into the content.
@@ -497,6 +550,8 @@ fun DetailScreen(
                         // its stacked layout, which is the only thing that works when
                         // there is no width to place text beside the image.
                         if (usesWideHero) {
+                            val trailerActive = listState.firstVisibleItemIndex == 0 &&
+                                scrollOffset < with(density) { (heroHeight * 0.85f).toPx() }
                             NetflixDetailHero(
                                 detail = detail,
                                 extensionIcon = extensionIcon,
@@ -504,7 +559,15 @@ fun DetailScreen(
                                 contentPadding = contentPadding,
                                 trailer = state.trailer,
                                 trailerMuted = trailerMuted,
+                                trailerActive = trailerActive,
+                                cinemaMode = cinemaMode,
+                                onExitCinemaMode = { trailerMuted = true },
                                 onTrailerFirstFrame = { trailerPlaying = true },
+                                onTrailerPlaybackError = { failedUrl ->
+                                    trailerPlaying = false
+                                    viewModel.onTrailerPlaybackError(failedUrl)
+                                },
+                                onStudioClick = onOpenStudio,
                                 chromeAlpha = chromeAlpha,
                                 hideLogoImage = hasMorphableLogo && heroLogoRestRect != null && headerLogoRect != null,
                                 onLogoPositioned = { coords ->
@@ -526,31 +589,40 @@ fun DetailScreen(
                                         state = state,
                                         isTablet = isTablet,
                                         compactButtons = true,
-                                        onPlay = onPlay,
+                                        onPlay = playEpisode,
                                         onToggleWatched = viewModel::toggleWatched,
                                         onToggleWatchlist = viewModel::toggleWatchlist,
-                                        // Only for a film, whose episode list is never
-                                        // rendered and so cannot carry a download button. A
-                                        // series keeps its per-episode controls.
-                                        downloadSlot = detail.singleEpisodeOrNull()?.let { ep ->
+                                        // Single-episode download control for films; batch episode picker
+                                        // for multi-episode series right beside Play/Resume.
+                                        downloadSlot = if (!detail.isMovie && detail.episodes.size > 1) {
                                             {
-                                                EpisodeDownloadButton(
-                                                    status = downloadStatus[ep.url],
-                                                    onDownload = { requestEpisodeDownload(ep) },
-                                                    onPause = { viewModel.pauseDownload(ep.url) },
-                                                    onResume = { viewModel.resumeDownload(ep.url) },
-                                                    onDelete = {
-                                                        pendingDelete = DownloadDeleteTarget(
-                                                            key = ep.url,
-                                                            label = detail.title,
-                                                            sizeBytes = downloadStatus[ep.url]
-                                                                ?.sizeBytes ?: 0L,
-                                                            unfinished = downloadStatus[ep.url]
-                                                                ?.state != DownloadState.COMPLETED,
-                                                        )
-                                                    },
+                                                BatchSeriesDownloadButton(
+                                                    isRunning = batchDownload.isRunning,
+                                                    onClick = { viewModel.requestBatchDownload() },
                                                     size = if (isTablet) 52.dp else 48.dp,
                                                 )
+                                            }
+                                        } else {
+                                            detail.singleEpisodeOrNull()?.let { ep ->
+                                                {
+                                                    EpisodeDownloadButton(
+                                                        status = downloadStatus[ep.url],
+                                                        onDownload = { requestEpisodeDownload(ep) },
+                                                        onPause = { viewModel.pauseDownload(ep.url) },
+                                                        onResume = { viewModel.resumeDownload(ep.url) },
+                                                        onDelete = {
+                                                            pendingDelete = DownloadDeleteTarget(
+                                                                key = ep.url,
+                                                                label = detail.title,
+                                                                sizeBytes = downloadStatus[ep.url]
+                                                                    ?.sizeBytes ?: 0L,
+                                                                unfinished = downloadStatus[ep.url]
+                                                                    ?.state != DownloadState.COMPLETED,
+                                                            )
+                                                        },
+                                                        size = if (isTablet) 52.dp else 48.dp,
+                                                    )
+                                                }
                                             }
                                         },
                                         onOpenInBrowser = onOpenInBrowser,
@@ -581,15 +653,74 @@ fun DetailScreen(
                                 },
                             )
                         } else {
+                            val primaryDownloadEpisode = state.resumeTarget?.first ?: state.startTarget
                             DetailHero(
                                 detail = detail,
                                 heroHeight = heroHeight,
                                 scrollOffset = scrollOffset,
                                 isTablet = isTablet,
                                 contentMaxWidth = contentMaxWidth,
+                                artworkUrl = detail.portraitHeroImage,
                                 trailer = state.trailer,
                                 trailerMuted = trailerMuted,
+                                cinemaMode = cinemaMode,
+                                onExitCinemaMode = { trailerMuted = true },
                                 onTrailerFirstFrame = { trailerPlaying = true },
+                                onTrailerPlaybackError = { failedUrl ->
+                                    trailerPlaying = false
+                                    viewModel.onTrailerPlaybackError(failedUrl)
+                                },
+                                inWatchlist = state.inWatchlist,
+                                onToggleWatchlist = viewModel::toggleWatchlist,
+                                bottomContent = {
+                                    DetailRatingsAndPlayRow(
+                                        detail = detail,
+                                        playLabel = stringResource(
+                                            if (state.isResume) R.string.action_resume else R.string.action_play,
+                                        ),
+                                        enabled = state.startTarget != null,
+                                        watched = state.history?.isFinished == true,
+                                        onPlay = {
+                                            val resume = state.resumeTarget
+                                            if (resume != null) {
+                                                playEpisode(resume.first, resume.second)
+                                            } else {
+                                                state.startTarget?.let { playEpisode(it, 0L) }
+                                            }
+                                        },
+                                        onToggleWatched = viewModel::toggleWatched,
+                                        downloadSlot = if (!detail.isMovie && detail.episodes.size > 1) {
+                                            {
+                                                BatchSeriesDownloadButton(
+                                                    isRunning = batchDownload.isRunning,
+                                                    onClick = { viewModel.requestBatchDownload() },
+                                                    size = 40.dp,
+                                                )
+                                            }
+                                        } else {
+                                            primaryDownloadEpisode?.let { ep ->
+                                                {
+                                                    EpisodeDownloadButton(
+                                                        status = downloadStatus[ep.url],
+                                                        onDownload = { requestEpisodeDownload(ep) },
+                                                        onPause = { viewModel.pauseDownload(ep.url) },
+                                                        onResume = { viewModel.resumeDownload(ep.url) },
+                                                        onDelete = {
+                                                            pendingDelete = DownloadDeleteTarget(
+                                                                key = ep.url,
+                                                                label = if (detail.isMovie) detail.title else ep.displayName,
+                                                                sizeBytes = downloadStatus[ep.url]?.sizeBytes ?: 0L,
+                                                                unfinished = downloadStatus[ep.url]?.state != DownloadState.COMPLETED,
+                                                            )
+                                                        },
+                                                        size = 40.dp,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.onFocusChanged { atTopFocusable = it.hasFocus },
+                                    )
+                                },
                                 hideLogoImage = hasMorphableLogo && heroLogoRestRect != null && headerLogoRect != null,
                                 onLogoPositioned = { coords ->
                                     val root = rootCoords
@@ -605,85 +736,46 @@ fun DetailScreen(
                         }
                     }
 
-                    // Only when the hero is not already carrying it. On a wide screen the
-                    // row lives inside the hero, overlaid on the artwork.
-                    if (!usesWideHero) item(key = "actions") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                // The topmost focusable content, so this is what marks
-                                // "nothing above to move to".
-                                .onFocusChanged { atTopFocusable = it.hasFocus }
-                                .padding(horizontal = contentPadding)
-                                .padding(bottom = 20.dp),
-                            // Centred, matching the centred copy of the stacked hero above.
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            DetailActions(
-                                state = state,
-                                isTablet = isTablet,
-                                compactButtons = false,
-                                onPlay = onPlay,
-                                onToggleWatched = viewModel::toggleWatched,
-                                onToggleWatchlist = viewModel::toggleWatchlist,
-                                onOpenInBrowser = onOpenInBrowser,
-                                downloadSlot = detail.singleEpisodeOrNull()?.let { ep ->
-                                    {
-                                        EpisodeDownloadButton(
-                                            status = downloadStatus[ep.url],
-                                            onDownload = { requestEpisodeDownload(ep) },
-                                            onPause = { viewModel.pauseDownload(ep.url) },
-                                            onResume = { viewModel.resumeDownload(ep.url) },
-                                            onDelete = {
-                                                pendingDelete = DownloadDeleteTarget(
-                                                    key = ep.url,
-                                                    label = detail.title,
-                                                    sizeBytes = downloadStatus[ep.url]
-                                                        ?.sizeBytes ?: 0L,
-                                                    unfinished = downloadStatus[ep.url]
-                                                        ?.state != DownloadState.COMPLETED,
-                                                )
-                                            },
-                                            size = if (isTablet) 52.dp else 48.dp,
-                                        )
-                                    }
-                                },
-                            )
-                        }
-                    }
-
-                    // Skipped on a wide screen: the hero already carries the year,
-                    // rating, episode count and genres, so this repeats them.
-                    if (!usesWideHero) item(key = "meta") {
-                        Box(
+                    // Phone layout: Storyline -> Directed by -> Cast -> Tabs (Episodes / You May Also Like / Details).
+                    if (!usesWideHero && detail.description.isNotBlank()) item(key = "storyline") {
+                        DetailStorylineSection(
+                            description = detail.description,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = contentPadding)
-                                .padding(bottom = 20.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            DetailMetaInfo(
-                                detail = detail,
-                                sourceIcon = extensionIcon,
-                                modifier = Modifier
-                                    .then(
-                                        if (isTablet) Modifier.widthIn(max = contentMaxWidth)
-                                        else Modifier.fillMaxWidth(),
-                                    ),
-                            )
-                        }
+                                .padding(top = 12.dp, bottom = 18.dp),
+                        )
                     }
 
-                    // Availability, when TMDB knows of any in the user's country. Above
-                    // the episode list because "can I watch this legally" is a question
-                    // asked before picking an episode, not after.
-                    if (detail.extras.providers.isNotEmpty()) {
-                        item(key = "providers") {
-                            ProviderSection(
-                                extras = detail.extras,
-                                isTablet = isTablet,
-                                horizontalPadding = contentPadding,
-                                modifier = Modifier.padding(bottom = 20.dp),
+                    if (!usesWideHero) item(key = "credits") {
+                        DetailCreditsSection(
+                            detail = detail,
+                            onPersonClick = onOpenPerson,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = contentPadding)
+                                .padding(bottom = 18.dp),
+                        )
+                    }
+
+                    if (!usesWideHero) item(key = "cast") {
+                        DetailCastGridSection(
+                            detail = detail,
+                            onPersonClick = onOpenPerson,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = contentPadding)
+                                .padding(bottom = 18.dp),
+                        )
+                    }
+
+                    if (batchDownload.isVisible) {
+                        item(key = "batch-download-progress") {
+                            BatchDownloadProgressBar(
+                                state = batchDownload,
+                                onStop = viewModel::cancelBatchDownload,
+                                onDismiss = viewModel::dismissBatchDownloadStatus,
+                                modifier = Modifier.padding(horizontal = contentPadding),
                             )
                         }
                     }
@@ -703,85 +795,47 @@ fun DetailScreen(
                         }
                     }
 
-                    // Tabs only when there is a second list to switch to. A film has no
-                    // episode list worth showing - its single entry is what Play already
-                    // opens - so for a film with trailers the strip is the only way to
-                    // reach them, and for one without it does not appear at all.
+                    // Only display tabs that have actual content so no empty tab is ever shown.
                     val hasVideos = detail.extras.videos.isNotEmpty()
-                    val showEpisodes = !detail.isMovie
+                    val hasLogoStudios = detail.studios.any { !it.logoUrl.isNullOrBlank() }
+                    val hasProviders = detail.extras.providers.isNotEmpty()
+                    val hasWideCredits = usesWideHero && (
+                        resolveDetailDirectors(detail).isNotEmpty() ||
+                            resolveDetailCast(detail).isNotEmpty()
+                        )
+                    val hasReviews = !isFocusDriven && detail.extras.reviews.isNotEmpty()
 
-                    if (showEpisodes || hasVideos) {
+                    val showEpisodes = !detail.isMovie && detail.episodes.isNotEmpty()
+                    val showSimilar = state.suggestions.isNotEmpty() || hasVideos
+                    val showSoundtrack = state.soundtrack.isNotEmpty()
+                    val showDetails = hasLogoStudios || hasProviders || hasWideCredits || hasReviews
+
+                    val availableTabs = availableDetailTabs(
+                        hasEpisodes = showEpisodes,
+                        hasSimilar = showSimilar,
+                        hasSoundtrack = showSoundtrack,
+                        hasDetails = showDetails,
+                    )
+                    val effectiveTab = resolveEffectiveDetailTab(detailTab, availableTabs)
+
+                    if (availableTabs.isNotEmpty() && effectiveTab != null) {
                         item(key = "detail-tabs") {
-                            if (showEpisodes && hasVideos) {
-                                DetailTabRow(
-                                    selected = detailTab,
-                                    showVideos = true,
-                                    videoCount = detail.extras.videos.size,
-                                    onSelect = { detailTab = it },
-                                    horizontalPadding = contentPadding,
-                                    modifier = Modifier.padding(bottom = 14.dp),
-                                )
-                            } else {
-                                DetailSectionTitle(
-                                    title = if (showEpisodes) {
-                                        stringResource(R.string.detail_episodes)
-                                    } else {
-                                        stringResource(
-                                            R.string.detail_videos_count,
-                                            detail.extras.videos.size,
-                                        )
-                                    },
-                                    badge = if (showEpisodes && detail.episodes.isNotEmpty()) {
-                                        "${detail.episodes.size}"
-                                    } else {
-                                        null
-                                    },
-                                    isTablet = isTablet,
-                                    modifier = Modifier
-                                        .padding(horizontal = contentPadding)
-                                        .padding(bottom = 14.dp),
-                                )
-                            }
+                            DetailTabRow(
+                                selected = effectiveTab,
+                                tabs = availableTabs,
+                                onSelect = { detailTab = it },
+                                horizontalPadding = contentPadding,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(sectionBg)
+                                    .padding(bottom = 14.dp),
+                            )
                         }
+                    }
 
-                        // Which list the strip resolves to. A film has no episodes, so it
-                        // shows videos whatever the tab says.
-                        val showsVideoList = detailTab == DetailTab.VIDEOS || !showEpisodes
-
-                        if (showsVideoList && hasVideos) {
-                            item(key = "videos") {
-                                VideoRail(
-                                    videos = detail.extras.videos,
-                                    onOpen = { video ->
-                                        // Targets the YouTube app explicitly: a plain
-                                        // ACTION_VIEW goes to whichever app holds the
-                                        // default for youtube.com, which is the browser
-                                        // on many devices.
-                                        if (!context.openYouTube(video.watchUrl)) {
-                                            Toast.makeText(
-                                                context,
-                                                context.getString(
-                                                    R.string.source_open_site_failed,
-                                                ),
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        }
-                                    },
-                                    horizontalPadding = contentPadding,
-                                    modifier = Modifier.padding(bottom = 20.dp),
-                                )
-                            }
-                        } else if (showEpisodes) {
+                    when (effectiveTab) {
+                        DetailTab.EPISODES -> if (showEpisodes) {
                             item(key = "episodes") {
-                                // The whole list is handed over, not a slice of it.
-                                //
-                                // EpisodeList owns the season selector, so slicing here as
-                                // well meant two layers cutting the same list from different
-                                // ends: the chips were computed from every season's episodes
-                                // combined, then the season filter ran inside, so picking
-                                // "51-100" on a show whose seasons are 20 episodes each
-                                // showed nothing at all. Episode blocks belong under the
-                                // season, so they live where the season is known.
                                 EpisodeList(
                                     episodes = detail.episodes,
                                     numberedOnly = state.isShortReels,
@@ -789,8 +843,11 @@ fun DetailScreen(
                                     currentUrl = state.history?.episodeUrl,
                                     isLoading = false,
                                     horizontalPadding = contentPadding,
-                                    onPlay = { onPlay(it, 0L) },
-                                    modifier = Modifier.padding(bottom = 20.dp),
+                                    onPlay = { playEpisode(it, 0L) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(sectionBg)
+                                        .padding(bottom = 20.dp),
                                     downloadStatus = downloadStatus,
                                     onDownload = ::requestEpisodeDownload,
                                     onPauseDownload = { viewModel.pauseDownload(it.url) },
@@ -802,8 +859,6 @@ fun DetailScreen(
                                             sizeBytes = downloadStatus[episode.url]
                                                 ?.sizeBytes
                                                 ?: 0L,
-                                            // A long press on an unfinished download means
-                                            // abandon it; on a finished one it means delete.
                                             unfinished = downloadStatus[episode.url]
                                                 ?.state != DownloadState.COMPLETED,
                                         )
@@ -811,46 +866,136 @@ fun DetailScreen(
                                 )
                             }
                         }
-                    }
 
-                    // Reviews, phone only. On a television a wall of small body text read
-                    // at three metres is unusable, and there is no way to scroll one
-                    // review's text with a D-pad without trapping focus inside it.
-                    if (!isFocusDriven && detail.extras.reviews.isNotEmpty()) {
-                        item(key = "reviews") {
-                            ReviewSection(
-                                reviews = detail.extras.reviews,
-                                isTablet = isTablet,
-                                horizontalPadding = contentPadding,
-                                modifier = Modifier.padding(bottom = 20.dp),
-                            )
+                        DetailTab.SIMILAR -> {
+                            if (hasVideos) {
+                                item(key = "videos") {
+                                    VideoRail(
+                                        videos = detail.extras.videos,
+                                        onOpen = { video ->
+                                            if (!context.openYouTube(video.watchUrl)) {
+                                                Toast.makeText(
+                                                    context,
+                                                    context.getString(
+                                                        R.string.source_open_site_failed,
+                                                    ),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        },
+                                        horizontalPadding = contentPadding,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(sectionBg)
+                                            .padding(bottom = 20.dp),
+                                    )
+                                }
+                            }
+                            if (state.suggestions.isNotEmpty()) {
+                                item(key = "suggestions") {
+                                    WbShelfSection(
+                                        title = stringResource(R.string.detail_you_may_like),
+                                        items = state.suggestions,
+                                        key = { it.key },
+                                        horizontalPadding = contentPadding,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(sectionBg)
+                                            .padding(bottom = 20.dp),
+                                    ) { card ->
+                                        WbPosterCard(
+                                            card = card,
+                                            subtitle = card.year,
+                                            sharedElementKey = "poster-${card.key}",
+                                            onClick = { onOpenAnime(card) },
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
 
-                    // Suggestions load after the detail, so the section simply
-                    // does not appear until there is something to show. No
-                    // skeleton: an empty result is a normal outcome for sources
-                    // with neither a related feed nor useful search.
-                    if (state.suggestions.isNotEmpty()) {
-                        item(key = "suggestions") {
-                            WbShelfSection(
-                                title = stringResource(R.string.detail_more_like_this),
-                                items = state.suggestions,
-                                key = { it.key },
-                                horizontalPadding = contentPadding,
-                                modifier = Modifier.padding(bottom = 20.dp),
-                            ) { card ->
-                                WbPosterCard(
-                                    card = card,
-                                    // The year, not the source name. Suggestions come from
-                                    // the same source as the title being viewed, so the name
-                                    // repeated under every card said nothing - while the year
-                                    // distinguishes a remake or a sequel from the original.
-                                    subtitle = card.year,
-                                    onClick = { onOpenAnime(card) },
+                        DetailTab.SOUNDTRACK -> if (showSoundtrack) {
+                            item(key = "soundtrack-tab") {
+                                DetailSoundtrackSection(
+                                    tracks = state.soundtrack,
+                                    previewPlayer = soundtrackPlayer,
+                                    isTablet = isTablet,
+                                    horizontalPadding = contentPadding,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(sectionBg)
+                                        .padding(bottom = 20.dp),
                                 )
                             }
                         }
+
+                        DetailTab.DETAILS -> {
+                            if (hasLogoStudios) {
+                                item(key = "studios-tab") {
+                                    MobileStudioCredits(
+                                        studios = detail.studios,
+                                        onStudioClick = onOpenStudio,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(sectionBg)
+                                            .padding(horizontal = contentPadding)
+                                            .padding(bottom = 20.dp),
+                                    )
+                                }
+                            }
+                            if (hasProviders) {
+                                item(key = "providers-tab") {
+                                    ProviderSection(
+                                        extras = detail.extras,
+                                        isTablet = isTablet,
+                                        horizontalPadding = contentPadding,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(sectionBg)
+                                            .padding(bottom = 20.dp),
+                                    )
+                                }
+                            }
+                            if (usesWideHero) {
+                                item(key = "wide-credits-tab") {
+                                    DetailCreditsSection(
+                                        detail = detail,
+                                        onPersonClick = onOpenPerson,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(sectionBg)
+                                            .padding(horizontal = contentPadding)
+                                            .padding(bottom = 18.dp),
+                                    )
+                                }
+                                item(key = "wide-cast-tab") {
+                                    DetailCastGridSection(
+                                        detail = detail,
+                                        onPersonClick = onOpenPerson,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(sectionBg)
+                                            .padding(horizontal = contentPadding)
+                                            .padding(bottom = 18.dp),
+                                    )
+                                }
+                            }
+                            if (hasReviews) {
+                                item(key = "reviews") {
+                                    ReviewSection(
+                                        reviews = detail.extras.reviews,
+                                        isTablet = isTablet,
+                                        horizontalPadding = contentPadding,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(sectionBg)
+                                            .padding(bottom = 20.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        null -> Unit
                     }
                 }
 
@@ -959,30 +1104,31 @@ fun DetailScreen(
                     }
 
                     if (backButtonVisible) {
+                        val topBarAlpha = if (cinemaMode) 1f else chromeAlpha
                         WbBackButton(
-                            onClick = onBack,
-                            background = Color.Black.copy(alpha = 0.52f),
+                            onClick = {
+                                if (cinemaMode) {
+                                    trailerMuted = true
+                                } else {
+                                    onBack()
+                                }
+                            },
+                            frameless = true,
+                            tint = Color.White,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .statusBarsPadding()
-                                .padding(start = 14.dp, top = 8.dp)
-                                // Fades with the rest of the furniture. Still focusable
-                                // while invisible, but that costs nothing: reaching it
-                                // takes a key press, and any key press brings it back
-                                // before the focus move is drawn.
-                                .alpha(chromeAlpha)
+                                .padding(start = 10.dp, top = 6.dp)
+                                .alpha(topBarAlpha)
                                 .then(
                                     if (isFocusDriven) {
                                         Modifier
                                             .focusRequester(backFocusRequester)
                                             .focusProperties {
-                                                // The way back into the content, which is
-                                                // what stops this being a dead end.
                                                 down = actionsFocusRequester
                                                 if (muteButtonVisible) {
                                                     right = muteFocusRequester
                                                 }
-                                                // Nothing sits left of or above this.
                                                 left = FocusRequester.Cancel
                                                 up = FocusRequester.Cancel
                                             }
@@ -991,9 +1137,38 @@ fun DetailScreen(
                                     },
                                 ),
                         )
+
+                        if (!isFocusDriven) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .statusBarsPadding()
+                                    .padding(end = 10.dp, top = 6.dp)
+                                    .alpha(topBarAlpha),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (muteButtonVisible) {
+                                    TrailerMuteButton(
+                                        muted = trailerMuted,
+                                        onToggle = { trailerMuted = !trailerMuted },
+                                        background = Color.Black.copy(alpha = 0.52f),
+                                    )
+                                }
+                                onOpenInBrowser?.let { openSite ->
+                                    WbGlassIconButton(
+                                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = stringResource(R.string.source_open_webview),
+                                        tint = Color.White,
+                                        frameless = true,
+                                        onClick = openSite,
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    // The mute toggle: the back button's row, at the opposite end of it.
+                    // The mute toggle on focus-driven TV: the back button's row, at the opposite end of it.
                     //
                     // A sibling of the back button now that the refusal of focus sits on
                     // the floating header rather than on this container - it needed its own
@@ -1001,7 +1176,7 @@ fun DetailScreen(
                     //
                     // Shown on the same terms as the back button, and only once the setting
                     // is on and a frame has actually played.
-                    if (muteButtonVisible) {
+                    if (muteButtonVisible && isFocusDriven) {
                         TrailerMuteButton(
                             muted = trailerMuted,
                             onToggle = { trailerMuted = !trailerMuted },
@@ -1013,27 +1188,22 @@ fun DetailScreen(
                                 .statusBarsPadding()
                                 .padding(end = 12.dp, top = 8.dp)
                                 .alpha(chromeAlpha)
-                                .then(
-                                    if (isFocusDriven) {
-                                        Modifier
-                                            .focusRequester(muteFocusRequester)
-                                            .focusProperties {
-                                                // Named rather than left to a spatial
-                                                // search, which cannot cross from this
-                                                // layer into the list below it.
-                                                down = actionsFocusRequester
-                                                left = backFocusRequester
-                                                right = FocusRequester.Cancel
-                                                up = FocusRequester.Cancel
-                                            }
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
+                                .focusRequester(muteFocusRequester)
+                                .focusProperties {
+                                    // Named rather than left to a spatial
+                                    // search, which cannot cross from this
+                                    // layer into the list below it.
+                                    down = actionsFocusRequester
+                                    left = backFocusRequester
+                                    right = FocusRequester.Cancel
+                                    up = FocusRequester.Cancel
+                                },
                         )
                     }
                 }
             }
+        }
+        }
         }
 
         // Outside the `when`, so it survives the screen going from loaded to reloading -
@@ -1052,6 +1222,13 @@ fun DetailScreen(
 
         DownloadQualityDialog(
             state = downloadPicker,
+            downloadStatus = downloadStatus,
+            onToggleBatchEpisode = viewModel::toggleBatchEpisode,
+            onSetBatchSelection = viewModel::setBatchEpisodeSelection,
+            onProceedBatchSelection = {
+                requestDownloadNotification()
+                viewModel.proceedBatchSelection()
+            },
             onPick = { stream ->
                 requestDownloadNotification()
                 viewModel.confirmDownload(stream)

@@ -1,96 +1,88 @@
 package space.nicart.watchbox.core.ui
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.focusGroup
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import kotlinx.coroutines.delay
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 /**
- * Focus affordances for D-pad navigation.
+ * 10-foot TV focus affordances with luminous cinema halos and layered parallax lift.
  *
- * On a touchscreen the finger *is* the cursor, so focus needs no representation. On
- * a television the remote moves an invisible cursor, and without a strong visual
- * indicator the user has no idea what pressing OK will do. This is the single most
- * important difference between a phone UI shown on a TV and a TV UI.
- *
- * The indicator is deliberately loud - a bright border plus a scale-up - because it
- * has to be legible from three metres, where the subtle ripple a phone uses is
- * invisible.
- */
-
-/**
- * Marks a composable as D-pad focusable and gives it a visible focused state.
- *
- * Returns the [MutableInteractionSource] so the caller can pass the same instance to
- * `clickable`, which is what makes a single element both focusable and clickable
- * without two competing interaction states.
+ * Strictly preserves D-pad focus ergonomics:
+ *  - Luminous outer ring + subtle halo + composite `graphicsLayer` scale (`1.07f`) via
+ *    [WbMotion.heroExpressive] springs (respecting [LocalReduceMotion]).
+ *  - Applied **before `clip`** so neither the focus halo nor the scaled elevation is clipped.
+ *  - Always shares a single [MutableInteractionSource] with `clickable`.
  */
 @Composable
 fun rememberFocusInteraction(): MutableInteractionSource = remember { MutableInteractionSource() }
 
 /**
- * Scales and outlines a composable while focused.
- *
- * Scale is applied rather than a shadow because a scale reads at distance and costs
- * no extra draw layer. It is kept small: anything above about 1.1 makes neighbouring
- * items visibly shift, which looks like the layout is jumping.
- *
- * The outline is drawn over the content rather than with `Modifier.border`, which draws
- * *behind* children and so was hidden by any card whose image fills its bounds - which
- * is every poster row on the TV home.
- *
- * **Apply this before `clip`.** Both the scale and the outline are clipped by any
- * `clip` earlier in the chain: the scaled-up card is cut back to its original bounds,
- * which reads as the image zooming rather than the card growing, and the outline lands
- * outside the clip and disappears entirely.
+ * Scales, elevates, and draws a luminous Apple TV / Netflix 10-foot focus halo around a card
+ * or button while focused.
  */
 fun Modifier.tvFocusable(
     interactionSource: MutableInteractionSource,
-    shape: RoundedCornerShape = RoundedCornerShape(12.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(10.dp),
     borderColor: Color = Color.White,
-    borderWidth: Dp = 3.dp,
-    focusedScale: Float = 1.06f,
+    borderWidth: Dp = 2.5.dp,
+    focusedScale: Float = 1.07f,
     enabled: Boolean = true,
 ): Modifier = composed {
     val isFocused by interactionSource.collectIsFocusedAsState()
+    val reduceMotion = LocalReduceMotion.current
+    val active = isFocused && enabled
 
-    // Animated so movement across a row reads as continuous rather than snapping,
-    // which at TV distance is what makes navigation feel located.
     val scale by animateFloatAsState(
-        targetValue = if (isFocused && enabled) focusedScale else 1f,
-        animationSpec = tween(durationMillis = 120),
+        targetValue = if (active) focusedScale else 1f,
+        animationSpec = WbMotion.orSnap(reduceMotion, WbMotion.heroExpressive()),
         label = "tvFocusScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (active) 18.dp else 0.dp,
+        animationSpec = WbMotion.orSnap(reduceMotion, WbMotion.fastEffects()),
+        label = "tvFocusElevation",
     )
 
     this
-        .scale(scale)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            shadowElevation = elevation.toPx()
+            this.shape = shape
+            ambientShadowColor = borderColor.copy(alpha = 0.45f)
+            spotShadowColor = borderColor.copy(alpha = 0.55f)
+        }
         .focusOutlineOnTop(
-            visible = isFocused && enabled,
+            visible = active,
             shape = shape,
             borderColor = borderColor,
             borderWidth = borderWidth,
@@ -98,11 +90,55 @@ fun Modifier.tvFocusable(
 }
 
 /**
- * Strokes [shape] over the content once [visible].
- *
- * Inset by half the stroke width because a stroke straddles the path it follows, so
- * without it the outer half falls outside the composable's bounds and is clipped to a
- * thin, uneven line.
+ * Applies a subtle 2-layer parallax specular sweep + inner depth zoom inside a clipped card
+ * when focused on TV (per tvOS HIG parallax layering, gated by [LocalReduceMotion]).
+ */
+fun Modifier.tvParallaxContent(
+    interactionSource: MutableInteractionSource,
+    enabled: Boolean = true,
+): Modifier = composed {
+    val reduceMotion = LocalReduceMotion.current
+    val metrics = LocalLayoutMetrics.current
+    if (!enabled || !metrics.isFocusDriven) return@composed this
+
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val artworkZoom by animateFloatAsState(
+        targetValue = if (isFocused) 1.045f else 1f,
+        animationSpec = WbMotion.orSnap(reduceMotion, WbMotion.defaultSpatial()),
+        label = "tvParallaxZoom",
+    )
+    val sheenAlpha by animateFloatAsState(
+        targetValue = if (isFocused) 0.18f else 0f,
+        animationSpec = WbMotion.orSnap(reduceMotion, WbMotion.fastEffects()),
+        label = "tvParallaxSheen",
+    )
+
+    this
+        .graphicsLayer {
+            if (!reduceMotion) {
+                scaleX = artworkZoom
+                scaleY = artworkZoom
+            }
+        }
+        .drawWithContent {
+            drawContent()
+            if (sheenAlpha > 0.005f) {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        0.0f to Color.White.copy(alpha = sheenAlpha),
+                        0.45f to Color.White.copy(alpha = sheenAlpha * 0.22f),
+                        1.0f to Color.Transparent,
+                        start = Offset.Zero,
+                        end = Offset(size.width * 0.7f, size.height * 0.65f),
+                    ),
+                )
+            }
+        }
+}
+
+/**
+ * Strokes a crisp luminous focus ring + subtle dark inner contrast separator over content
+ * once [visible].
  */
 private fun Modifier.focusOutlineOnTop(
     visible: Boolean,
@@ -124,10 +160,21 @@ private fun Modifier.focusOutlineOnTop(
         density = this,
     )
 
-    // Draw a concentric inner contrast ring right inside the outer stroke so focus remains
-    // clearly legible on bright/white buttons (where a white-only outline disappears) as well
-    // as over bright regions of poster artwork.
-    val innerStroke = 2.dp.toPx()
+    // Subtle soft glow halo just inside/along the outer perimeter
+    val haloStroke = (borderWidth + 3.dp).toPx()
+    drawRoundRect(
+        color = borderColor.copy(alpha = 0.22f),
+        topLeft = Offset(outerInset, outerInset),
+        size = Size(outerWidth, outerHeight),
+        cornerRadius = CornerRadius(
+            shape.topStart.toPx(size, this),
+            shape.topStart.toPx(size, this),
+        ),
+        style = Stroke(width = haloStroke),
+    )
+
+    // Thin inner contrast separator so a white ring stays crisp against bright posters/buttons.
+    val innerStroke = 1.5.dp.toPx()
     val innerWidth = size.width - outerStroke * 2f - innerStroke
     val innerHeight = size.height - outerStroke * 2f - innerStroke
     if (innerWidth > 2f && innerHeight > 2f) {
@@ -145,9 +192,9 @@ private fun Modifier.focusOutlineOnTop(
             density = this,
         )
         val contrastColor = if (borderColor.luminance() > 0.5f) {
-            Color.Black.copy(alpha = 0.88f)
+            Color.Black.copy(alpha = 0.72f)
         } else {
-            Color.White.copy(alpha = 0.88f)
+            Color.White.copy(alpha = 0.72f)
         }
         translate(left = innerInset, top = innerInset) {
             drawOutline(
@@ -168,22 +215,13 @@ private fun Modifier.focusOutlineOnTop(
 }
 
 /**
- * A focus outline without the scale.
- *
- * For items inside a scrolling container whose height is fixed by its neighbours -
- * list rows, nav items - where scaling would push adjacent content around.
- *
- * Draws over the content for the same reason [tvFocusable] does: `Modifier.border` draws
- * behind children, so anything with a filled background of its own - a player pill, a
- * settings row - hid the outline completely and the item looked unfocusable.
- *
- * **Apply this before `clip`,** or the outline is clipped away at the item's edge.
+ * A focus outline without the scale, for items inside fixed-height scrolling lists or rails.
  */
 fun Modifier.tvFocusOutline(
     interactionSource: MutableInteractionSource,
     shape: RoundedCornerShape = RoundedCornerShape(12.dp),
     borderColor: Color = Color.White,
-    borderWidth: Dp = 3.dp,
+    borderWidth: Dp = 2.5.dp,
 ): Modifier = composed {
     val isFocused by interactionSource.collectIsFocusedAsState()
 
@@ -196,24 +234,13 @@ fun Modifier.tvFocusOutline(
 }
 
 /**
- * Focus affordance that costs nothing on a touchscreen.
- *
- * Shared components are used by both form factors, so they cannot simply always draw a
- * focus border - on a phone, focus exists but is meaningless, and a stray outline after
- * a tap looks like a rendering fault. This applies the indicator only where focus is
- * the navigation method.
- *
- * Returns the interaction source so the caller passes the same instance to `clickable`.
- * That matters for ordering: adding a separate `focusable()` before `clickable` inserts
- * a focus target that swallows the D-pad centre key, so the item highlights but cannot
- * be activated.
+ * Focus affordance that costs nothing on touchscreens and delivers full 10-foot focus feedback on TV.
  */
 @Composable
 fun Modifier.adaptiveFocus(
     interactionSource: MutableInteractionSource,
-    shape: RoundedCornerShape = RoundedCornerShape(12.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(10.dp),
     scale: Boolean = true,
-    /** Overridden where the item is itself white, which a white outline vanishes into. */
     borderColor: Color = Color.White,
 ): Modifier {
     val metrics = LocalLayoutMetrics.current
@@ -228,17 +255,6 @@ fun Modifier.adaptiveFocus(
 
 /**
  * Claims initial focus for a screen, on TV only.
- *
- * Every screen needs something focused before the first key press, or that press is
- * spent establishing focus and the remote appears dead. Compose focuses nothing by
- * default, and screens shared with the phone build have no reason to do it themselves.
- *
- * Applied to a container that wraps the screen's focusable content, so focus lands on
- * the first child rather than on the container itself.
- *
- * The retry matters: on the frame this runs, the screen's children may not have
- * composed yet, and `requestFocus` reports success even when its target has no node -
- * so observed focus is what the loop waits for, not the call's return value.
  */
 @Composable
 fun Modifier.tvInitialFocus(): Modifier {

@@ -186,6 +186,66 @@ internal fun pickStream(
         ?: onAudio.maxByOrNull { it.resolution }
 }
 
+/**
+ * Picks the highest-resolution stream available on [server], keeping [dub] when offered.
+ *
+ * Used when the viewer explicitly switches servers (always lands on the best quality that server
+ * offers) and when carrying the same server across to the next episode. Returns `null` when
+ * [server] is not present in [streams].
+ */
+internal fun pickHighestOnServer(
+    streams: List<StreamOption>,
+    server: String,
+    dub: String? = null,
+): StreamOption? {
+    val target = server.trim()
+    if (target.isEmpty() || streams.isEmpty()) return null
+    val onServer = streams.filter { it.facets.server.equals(target, ignoreCase = true) }
+    if (onServer.isEmpty()) return null
+
+    val onAudio = if (dub.isNullOrBlank()) {
+        onServer
+    } else {
+        onServer.filter { it.facets.dub.equals(dub, ignoreCase = true) }.ifEmpty { onServer }
+    }
+
+    return onAudio.maxByOrNull { effectiveResolution(it) } ?: onAudio.firstOrNull()
+}
+
+/**
+ * Picks the initial stream for an episode: if the viewer already chose [preferredServer] on a
+ * previous episode and that server is available here, picks the highest resolution on that server;
+ * otherwise falls back to [defaultStream].
+ */
+internal fun pickInitialStream(
+    streams: List<StreamOption>,
+    preferredServer: String?,
+    preferredDub: String?,
+    preferredHeight: Int?,
+): StreamOption? {
+    if (streams.isEmpty()) return null
+    if (!preferredServer.isNullOrBlank()) {
+        pickHighestOnServer(streams, preferredServer, preferredDub)?.let { return it }
+    }
+    return defaultStream(streams, preferredHeight)
+}
+
+/** Numeric resolution height for sorting highest-first, parsing facet quality when [StreamOption.resolution] is 0. */
+internal fun effectiveResolution(stream: StreamOption): Int {
+    if (stream.resolution > 0) return stream.resolution
+    return stream.facets.quality?.let(::resolutionOf) ?: 0
+}
+
+/**
+ * True when playback is close enough to the end of an episode to silently preload the next
+ * episode's streams (within the last 90 seconds or past 85% of a >= 60 s episode).
+ */
+internal fun shouldPreloadNextEpisode(positionMs: Long, durationMs: Long): Boolean {
+    if (durationMs < 60_000L || positionMs <= 0L) return false
+    val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+    return remainingMs <= 90_000L || positionMs * 100L >= durationMs * 85L
+}
+
 /** Height in pixels for a shown resolution, or null when it is not one. */
 private fun resolutionOf(quality: String): Int? = when {
     quality.equals("4k", ignoreCase = true) -> 2160

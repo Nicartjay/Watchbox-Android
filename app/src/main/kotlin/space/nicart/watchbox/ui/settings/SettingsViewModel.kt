@@ -16,6 +16,7 @@ import space.nicart.watchbox.core.ui.CustomThemePalette
 import space.nicart.watchbox.data.local.AppSettings
 import space.nicart.watchbox.data.local.WatchBoxStore
 import space.nicart.watchbox.data.remote.SubtitleProvider
+import space.nicart.watchbox.ui.navigation.NavBarStyle
 import space.nicart.watchbox.ui.player.SubtitleBackground
 import space.nicart.watchbox.ui.player.SubtitleEdgeWidth
 import space.nicart.watchbox.ui.player.SubtitleSize
@@ -319,6 +320,26 @@ class SettingsViewModel(
         viewModelScope.launch { store.setTheme(theme) }
     }
 
+    fun setNavBarStyle(style: NavBarStyle) {
+        viewModelScope.launch { store.setNavBarStyle(style) }
+    }
+
+    fun setAutoUpdateExtensions(enabled: Boolean) {
+        viewModelScope.launch { store.setAutoUpdateExtensions(enabled) }
+    }
+
+    fun setTmdbExclusiveHome(enabled: Boolean) {
+        viewModelScope.launch { store.setTmdbExclusiveHome(enabled) }
+    }
+
+    fun setMdblistApiKey(key: String) {
+        viewModelScope.launch { store.setMdblistApiKey(key) }
+    }
+
+    fun setStreamingAvailabilityApiKey(key: String) {
+        viewModelScope.launch { store.setStreamingAvailabilityApiKey(key) }
+    }
+
     fun selectCustomPalette(paletteId: String) {
         viewModelScope.launch { store.selectCustomPalette(paletteId) }
     }
@@ -333,6 +354,10 @@ class SettingsViewModel(
 
     fun setBackgroundPlayback(enabled: Boolean) {
         viewModelScope.launch { store.setBackgroundPlayback(enabled) }
+    }
+
+    fun setNormalizeAudio(enabled: Boolean) {
+        viewModelScope.launch { store.setNormalizeAudio(enabled) }
     }
 
     fun setAutoplayTrailers(enabled: Boolean) {

@@ -14,6 +14,7 @@ import space.nicart.watchbox.data.local.WatchlistEntry
 import space.nicart.watchbox.domain.AnimeCard
 import space.nicart.watchbox.domain.AnimeDetail
 import space.nicart.watchbox.data.remote.CountryResolver
+import space.nicart.watchbox.data.remote.OstTrack
 import space.nicart.watchbox.data.remote.Trailer
 import space.nicart.watchbox.domain.AnimeRepository
 import space.nicart.watchbox.domain.EpisodeEntry
@@ -27,6 +28,9 @@ import space.nicart.watchbox.domain.StreamOption
 import space.nicart.watchbox.download.DownloadController
 import space.nicart.watchbox.download.DownloadStorage
 import space.nicart.watchbox.download.ShortReelsDownloadState
+import space.nicart.watchbox.data.local.DownloadState
+import space.nicart.watchbox.ui.download.BatchDownloadCoordinator
+import space.nicart.watchbox.ui.download.BatchDownloadState
 import space.nicart.watchbox.ui.download.DownloadPickerState
 import space.nicart.watchbox.ui.download.EpisodeDownloadStatus
 import space.nicart.watchbox.ui.download.buildStatusMap
@@ -46,6 +50,7 @@ data class DetailUiState(
     val inWatchlist: Boolean = false,
     val suggestions: List<AnimeCard> = emptyList(),
     val suggestionsLoading: Boolean = false,
+    val soundtrack: List<OstTrack> = emptyList(),
     val history: WatchHistoryEntry? = null,
     val errorMessage: String? = null,
     val verificationRequest: Request? = null,
@@ -119,11 +124,13 @@ class DetailViewModel(
     private val subtitleRepository: SubtitleRepository,
     private val sourceId: Long,
     private val animeUrl: String,
+    private val batchDownloads: BatchDownloadCoordinator? = null,
 ) : ViewModel() {
 
     private var suggestionsJob: Job? = null
     private var extrasJob: Job? = null
     private var trailerJob: Job? = null
+    private var soundtrackJob: Job? = null
     private var downloadResolveJob: Job? = null
     private val downloadVerifyJobs = mutableMapOf<String, Job>()
     private val verifiedDownloadStreams = mutableMapOf<String, List<StreamOption>>()
@@ -154,6 +161,11 @@ class DetailViewModel(
     val automaticDownload: StateFlow<ShortReelsDownloadState> = downloads.shortReelsDownloads
         .map { it["$sourceId::$animeUrl"] ?: ShortReelsDownloadState() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShortReelsDownloadState())
+
+    val batchDownload: StateFlow<BatchDownloadState> = (
+        batchDownloads?.states?.map { it["$sourceId::$animeUrl"] ?: BatchDownloadState() }
+            ?: MutableStateFlow(BatchDownloadState())
+        ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BatchDownloadState())
 
     /**
      * Per-episode download status, keyed by episode URL.
@@ -224,6 +236,7 @@ class DetailViewModel(
                     loadSuggestions(detail)
                     loadExtras(detail)
                     loadTrailer(detail)
+                    loadSoundtrack(detail)
                 }
                 .onFailure { error ->
                     // Falls back to what has been downloaded before reporting a failure.
@@ -425,8 +438,11 @@ class DetailViewModel(
      * because it is a different service - a slow trailer lookup must not delay the
      * provider list, and a slow extras call must not delay the hero.
      */
+    private val failedTrailerUrls = LinkedHashSet<String>()
+
     private fun loadTrailer(detail: AnimeDetail) {
         trailerJob?.cancel()
+        failedTrailerUrls.clear()
         if (repository.isShortReelsSource(detail.sourceId, detail.sourceName)) return
         if (detail.tmdbId == null) return
 
@@ -446,6 +462,43 @@ class DetailViewModel(
                 trailer = trailer,
                 trailerMuteButton = settings.trailerMuteButton,
             )
+        }
+    }
+
+    /**
+     * Called when ExoPlayer fails to play the resolved trailer URL (e.g. expired signed link
+     * or CDN timeout): excludes the failed URL and asks [FallbackTrailers] for the next provider
+     * (e.g. failing over from WeCollege MP4 to YouTube HLS).
+     */
+    fun onTrailerPlaybackError(failedUrl: String) {
+        val detail = _uiState.value.detail ?: return
+        if (failedUrl.isBlank()) return
+        if (!failedTrailerUrls.add(failedUrl)) return
+        if (failedTrailerUrls.size > MAX_TRAILER_FAILOVERS) {
+            _uiState.value = _uiState.value.copy(trailer = null)
+            return
+        }
+
+        val excludedSnapshot = failedTrailerUrls.toSet()
+        _uiState.value = _uiState.value.copy(trailer = null)
+        trailerJob?.cancel()
+        trailerJob = viewModelScope.launch {
+            val fallback = repository.trailer(detail, excludedUrls = excludedSnapshot)
+            if (_uiState.value.detail?.key != detail.key) return@launch
+            _uiState.value = _uiState.value.copy(trailer = fallback)
+        }
+    }
+
+    private fun loadSoundtrack(detail: AnimeDetail) {
+        soundtrackJob?.cancel()
+        if (repository.isShortReelsSource(detail.sourceId, detail.sourceName)) return
+        val title = detail.title.trim()
+        if (title.isEmpty()) return
+
+        soundtrackJob = viewModelScope.launch {
+            val tracks = repository.soundtrack(title)
+            if (_uiState.value.detail?.key != detail.key) return@launch
+            _uiState.value = _uiState.value.copy(soundtrack = tracks)
         }
     }
 
@@ -482,11 +535,93 @@ class DetailViewModel(
             downloads.enqueueShortReels(detail, listOf(episode))
             return
         }
+        resolveStreamsForPicker(episode = episode, batchEpisodeUrls = emptyList())
+    }
+
+    /**
+     * Opens the episode-checkbox selection step for multi-episode series downloads (triggered
+     * from the download button beside Play/Resume), pre-selecting episodes not yet downloaded.
+     */
+    fun requestBatchDownload() {
+        val detail = _uiState.value.detail ?: return
+        if (detail.episodes.isEmpty()) return
+        if (detail.isMovie || detail.episodes.size <= 1) {
+            requestDownload(detail.episodes.first())
+            return
+        }
         downloadResolveJob?.cancel()
         downloadVerifyJobs.values.forEach(Job::cancel)
         downloadVerifyJobs.clear()
         verifiedDownloadStreams.clear()
-        _picker.value = DownloadPickerState.Resolving(episode.url)
+
+        val status = downloadStatus.value
+        val nowMs = System.currentTimeMillis()
+        val defaultSelected = detail.episodes
+            .filter { ep ->
+                val state = status[ep.url]?.state
+                val undownloaded = state == null || state == DownloadState.FAILED
+                undownloaded && !ep.isNotYetAired(nowMs)
+            }
+            .map { it.url }
+            .toSet()
+
+        _picker.value = DownloadPickerState.SelectEpisodes(
+            episodes = detail.episodes,
+            selectedUrls = defaultSelected,
+            isShortReels = _uiState.value.isShortReels,
+        )
+    }
+
+    fun toggleBatchEpisode(episodeUrl: String) {
+        val current = _picker.value as? DownloadPickerState.SelectEpisodes ?: return
+        val next = if (episodeUrl in current.selectedUrls) {
+            current.selectedUrls - episodeUrl
+        } else {
+            current.selectedUrls + episodeUrl
+        }
+        _picker.value = current.copy(selectedUrls = next)
+    }
+
+    fun setBatchEpisodeSelection(urls: Set<String>) {
+        val current = _picker.value as? DownloadPickerState.SelectEpisodes ?: return
+        _picker.value = current.copy(selectedUrls = urls)
+    }
+
+    fun proceedBatchSelection() {
+        val current = _picker.value as? DownloadPickerState.SelectEpisodes ?: return
+        val detail = _uiState.value.detail ?: return
+        val selected = detail.episodes.filter { it.url in current.selectedUrls }
+        if (selected.isEmpty()) return
+
+        if (current.isShortReels) {
+            downloads.enqueueShortReels(detail, selected)
+            _picker.value = DownloadPickerState.Hidden
+            return
+        }
+
+        if (selected.size == 1) {
+            resolveStreamsForPicker(episode = selected.first(), batchEpisodeUrls = emptyList())
+            return
+        }
+
+        resolveStreamsForPicker(
+            episode = selected.first(),
+            batchEpisodeUrls = selected.map { it.url },
+        )
+    }
+
+    private fun resolveStreamsForPicker(
+        episode: EpisodeEntry,
+        batchEpisodeUrls: List<String>,
+    ) {
+        downloadResolveJob?.cancel()
+        downloadVerifyJobs.values.forEach(Job::cancel)
+        downloadVerifyJobs.clear()
+        verifiedDownloadStreams.clear()
+        _picker.value = DownloadPickerState.Resolving(
+            episodeUrl = episode.url,
+            batchEpisodeUrls = batchEpisodeUrls,
+        )
 
         downloadResolveJob = viewModelScope.launch {
             repository.streamBatchesFlow(sourceId, episode.url).collect { result ->
@@ -514,7 +649,11 @@ class DetailViewModel(
                             .orEmpty()
 
                         _picker.value = if (mergedStreams.isEmpty() && pendingVerifications.isEmpty()) {
-                            DownloadPickerState.Failed(NO_STREAMS, episodeUrl = episode.url)
+                            DownloadPickerState.Failed(
+                                message = NO_STREAMS,
+                                episodeUrl = episode.url,
+                                batchEpisodeUrls = batchEpisodeUrls,
+                            )
                         } else {
                             DownloadPickerState.Ready(
                                 episodeUrl = episode.url,
@@ -527,6 +666,7 @@ class DetailViewModel(
                                 isLoadingMore = true,
                                 verificationServers = pendingVerifications,
                                 verifyingServers = verifyingNow,
+                                batchEpisodeUrls = batchEpisodeUrls,
                             )
                         }
                     }
@@ -536,6 +676,7 @@ class DetailViewModel(
                                 message = error.friendlyMessage(),
                                 episodeUrl = episode.url,
                                 verificationRequest = error.cloudflareRequest(),
+                                batchEpisodeUrls = batchEpisodeUrls,
                             )
                         }
                     }
@@ -610,7 +751,15 @@ class DetailViewModel(
         val episode = _uiState.value.detail?.episodes
             ?.firstOrNull { it.url == failed.episodeUrl }
             ?: return
-        requestDownload(episode)
+        resolveStreamsForPicker(episode = episode, batchEpisodeUrls = failed.batchEpisodeUrls)
+    }
+
+    fun cancelBatchDownload() {
+        batchDownloads?.cancel("$sourceId::$animeUrl")
+    }
+
+    fun dismissBatchDownloadStatus() {
+        batchDownloads?.dismissStatus("$sourceId::$animeUrl")
     }
 
     fun requestSeriesDownload() {
@@ -642,6 +791,49 @@ class DetailViewModel(
      */
     fun confirmDownload(stream: StreamOption) {
         val pending = _picker.value as? DownloadPickerState.Ready ?: return
+
+        if (pending.isBatch) {
+            val detail = _uiState.value.detail ?: return
+            val selectedSet = pending.batchEpisodeUrls.toSet()
+            val selectedEpisodes = detail.episodes.filter { it.url in selectedSet }
+            if (selectedEpisodes.isEmpty()) {
+                _picker.value = DownloadPickerState.Hidden
+                return
+            }
+
+            downloadResolveJob?.cancel()
+            downloadVerifyJobs.values.forEach(Job::cancel)
+            downloadVerifyJobs.clear()
+
+            if (pending.addToWatchlist && !_uiState.value.inWatchlist) {
+                viewModelScope.launch {
+                    store.toggleWatchlist(
+                        WatchlistEntry(
+                            sourceId = detail.sourceId,
+                            animeUrl = detail.url,
+                            title = detail.title,
+                            posterUrl = detail.posterUrl,
+                            sourceName = detail.sourceName,
+                            addedAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+            }
+
+            val coordinator = batchDownloads
+            if (coordinator != null) {
+                coordinator.enqueueBatch(
+                    detail = detail,
+                    episodes = selectedEpisodes,
+                    anchorEpisodeUrl = pending.episodeUrl,
+                    chosenStream = stream,
+                )
+            } else {
+                startDownload(pending.episodeUrl, stream, null, false)
+            }
+            _picker.value = DownloadPickerState.Hidden
+            return
+        }
 
         _picker.value = DownloadPickerState.FindingSubtitles(
             episodeUrl = pending.episodeUrl,
@@ -784,6 +976,7 @@ class DetailViewModel(
             subtitleRepository: SubtitleRepository,
             sourceId: Long,
             animeUrl: String,
+            batchDownloads: BatchDownloadCoordinator? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -796,6 +989,7 @@ class DetailViewModel(
                     subtitleRepository,
                     sourceId,
                     animeUrl,
+                    batchDownloads,
                 ) as T
         }
     }
@@ -803,3 +997,6 @@ class DetailViewModel(
 
 /** Shown when a source resolves but offers nothing downloadable. */
 private const val NO_STREAMS = "This source returned no downloadable streams."
+
+/** Maximum automatic ExoPlayer playback-error failovers per Detail screen visit. */
+private const val MAX_TRAILER_FAILOVERS = 3

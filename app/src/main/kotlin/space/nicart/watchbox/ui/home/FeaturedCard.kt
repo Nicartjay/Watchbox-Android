@@ -1,15 +1,15 @@
 package space.nicart.watchbox.ui.home
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,9 +23,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -36,13 +38,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.cinemaPressScale
+import space.nicart.watchbox.core.ui.cinemaSharedElement
 import space.nicart.watchbox.core.ui.wb
+import space.nicart.watchbox.core.ui.wbType
 import space.nicart.watchbox.domain.AnimeCard
 import space.nicart.watchbox.ui.components.WbAsyncImage
 
 /**
- * Wide cinema spotlight card: full-bleed backdrop behind, framed poster and structured
- * metadata in front, with soft-rounded borders and tags.
+ * Borderless Apple TV+ / Hulu widescreen editorial spotlight card.
+ *
+ * Replaces nested bordered poster-in-card framing with full-bleed 16:9 artwork, rich
+ * bottom vignette, crisp editorial eyebrow, bold title, and single clean metadata line.
  */
 @Composable
 fun FeaturedCard(
@@ -52,159 +61,153 @@ fun FeaturedCard(
     width: Dp = FEATURED_CARD_WIDTH,
 ) {
     val tokens = MaterialTheme.wb
-    val cardShape = RoundedCornerShape(16.dp)
-    val posterShape = RoundedCornerShape(10.dp)
+    val type = MaterialTheme.wbType
+    val interaction = remember { MutableInteractionSource() }
+    val cardShape = RoundedCornerShape(WbTokens.Radius.landscapeCard)
 
     Box(
         modifier = modifier
             .width(width)
             .aspectRatio(FEATURED_ASPECT)
+            .adaptiveFocus(interaction, cardShape)
+            .cinemaPressScale(interaction)
+            .shadow(
+                elevation = 10.dp,
+                shape = cardShape,
+                ambientColor = Color.Black.copy(alpha = 0.7f),
+                spotColor = Color.Black.copy(alpha = 0.8f),
+            )
+            .cinemaSharedElement("featured-${card.key}", clipShape = cardShape)
             .clip(cardShape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, cardShape)
-            .clickable(onClick = onClick),
+            .background(tokens.colors.surfaceContainerLow)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            ),
     ) {
-        // Backdrop sets the mood without competing with foreground typography.
-        card.backdropUrl?.let { backdrop ->
-            WbAsyncImage(
-                url = backdrop,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+        WbAsyncImage(
+            url = card.cardBackdropUrl ?: card.heroImage,
+            contentDescription = card.title,
+            contentScale = ContentScale.Crop,
+            fallbackLabel = card.title,
+            modifier = Modifier.fillMaxSize(),
+        )
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0.0f to tokens.colors.background.copy(alpha = 0.94f),
-                            0.55f to tokens.colors.background.copy(alpha = 0.78f),
-                            1.0f to tokens.colors.background.copy(alpha = 0.42f),
-                        ),
+        // Subtle top inner specular highlight
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to Color.Transparent,
+                        0.25f to Color.White.copy(alpha = 0.16f),
+                        0.75f to Color.White.copy(alpha = 0.16f),
+                        1.0f to Color.Transparent,
                     ),
-            )
-        }
+                ),
+        )
 
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(13.dp),
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to Color.Transparent,
+                        0.38f to Color.Black.copy(alpha = 0.18f),
+                        0.72f to Color.Black.copy(alpha = 0.78f),
+                        1.00f to Color.Black.copy(alpha = 0.94f),
+                    ),
+                ),
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            WbAsyncImage(
-                url = card.displayPoster,
-                contentDescription = card.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .aspectRatio(POSTER_ASPECT)
-                    .clip(posterShape)
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), posterShape),
-            )
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    card.ratingPercent?.let { percent ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(tokens.colors.warning.copy(alpha = 0.16f))
-                                .border(
-                                    1.dp,
-                                    tokens.colors.warning.copy(alpha = 0.35f),
-                                    RoundedCornerShape(6.dp),
-                                )
-                                .padding(horizontal = 6.dp, vertical = 3.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = tokens.colors.warning,
-                                modifier = Modifier.size(11.dp),
-                            )
-                            Text(
-                                text = "$percent%",
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = tokens.colors.warning,
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (card.isMovie) R.string.hero_type_movie else R.string.hero_type_series,
-                            ),
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = tokens.colors.textSecondary,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(6.dp))
-
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
-                    text = card.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    text = stringResource(
+                        if (card.isMovie) R.string.hero_type_movie else R.string.hero_type_series,
+                    ).uppercase(),
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    letterSpacing = 0.9.sp,
                     fontWeight = FontWeight.Bold,
-                    color = tokens.colors.textPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    color = tokens.colors.accent,
                 )
 
-                Spacer(Modifier.weight(1f, fill = false))
-
-                if (card.overview.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                card.ratingPercent?.let { percent ->
                     Text(
-                        text = card.overview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.colors.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        text = "·",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.55f),
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = tokens.colors.warning,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "$percent%",
+                        style = type.tabularSm,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White.copy(alpha = 0.92f),
                     )
                 }
 
-                val meta = listOfNotNull(
+                val trailing = listOfNotNull(
                     card.year,
                     card.genres.firstOrNull(),
-                    card.sourceName.takeIf { it.isNotBlank() },
                 ).joinToString(" · ")
-
-                if (meta.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
+                if (trailing.isNotBlank()) {
                     Text(
-                        text = meta,
+                        text = "·  $trailing",
                         style = MaterialTheme.typography.labelSmall,
-                        color = tokens.colors.textMuted,
+                        color = Color.White.copy(alpha = 0.74f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+
+            Text(
+                text = card.title,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    lineHeight = 24.sp,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            if (card.overview.isNotBlank()) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = card.overview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
-/** Card width: wide enough for a readable synopsis at body-small. */
-val FEATURED_CARD_WIDTH: Dp = 324.dp
+/** Widescreen Apple TV editorial spotlight width. */
+val FEATURED_CARD_WIDTH: Dp = 312.dp
 
-private const val FEATURED_ASPECT = 1.9f
-private const val POSTER_ASPECT = 2f / 3f
+private const val FEATURED_ASPECT = 1.777f

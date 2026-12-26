@@ -61,9 +61,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.nicart.watchbox.cast.CastManager
 import space.nicart.watchbox.cast.CastProtocol
+import space.nicart.watchbox.core.ui.AppTheme
 import space.nicart.watchbox.core.ui.LocalFoldableState
 import space.nicart.watchbox.core.ui.LocalLayoutMetrics
+import space.nicart.watchbox.core.ui.WatchBoxDynamicThemeOverride
 import space.nicart.watchbox.core.ui.detectPlaybackFormFactor
+import space.nicart.watchbox.core.ui.wbThemeTokens
 import space.nicart.watchbox.cast.CastPermissions
 import space.nicart.watchbox.cast.ExternalCast
 import space.nicart.watchbox.cast.CastMedia
@@ -77,9 +80,8 @@ import kotlinx.coroutines.delay
 import space.nicart.watchbox.R
 import space.nicart.watchbox.domain.EpisodeEntry
 import space.nicart.watchbox.domain.StreamOption
+import space.nicart.watchbox.ui.components.WbBackButton
 import space.nicart.watchbox.ui.components.WbEmptyState
-import space.nicart.watchbox.ui.components.WbLoading
-import space.nicart.watchbox.ui.components.WbLoadingStatus
 import space.nicart.watchbox.WatchBoxApplication
 import space.nicart.watchbox.BuildConfig
 
@@ -352,7 +354,9 @@ fun PlayerScreen(
     var positionEpisodeUrl by remember { mutableStateOf<String?>(null) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var bufferedMs by remember { mutableLongStateOf(0L) }
-    var controlsVisible by remember { mutableStateOf(true) }
+    // Keep controls hidden during initial load and right as playback begins; user tap or
+    // D-pad brings them up on demand.
+    var controlsVisible by remember { mutableStateOf(false) }
     var openPanel by remember { mutableStateOf(PlayerPanel.NONE) }
     var pendingVerificationServer by remember { mutableStateOf<String?>(null) }
     val openServerWebView = rememberSourceWebView {
@@ -403,9 +407,14 @@ fun PlayerScreen(
      * order while the controls are up is what lets Up and Down reach the header and
      * the pill row.
      */
+    val noServersFound = !state.isResolving &&
+        state.selectedStream == null &&
+        state.errorMessage != null
+
     val controlsOwnFocus = controlsVisible &&
         !state.locked &&
         !state.isResolving &&
+        !noServersFound &&
         openPanel == PlayerPanel.NONE
 
     // Focus follows the controls, on TV only.
@@ -795,11 +804,33 @@ fun PlayerScreen(
         }
     }
 
+    // Audio loudness normalizer attached to ExoPlayer's audio session.
+    val audioNormalizer = remember { PlayerAudioNormalizer() }
+    var audioSessionId by remember(exoPlayer) { mutableIntStateOf(exoPlayer.audioSessionId) }
+    // Held as a single state (never recreated on stream change) so DisposableEffect(exoPlayer)'s
+    // listener always writes to the live state rather than a discarded remember(url) instance.
+    var renderedStreamUrl by remember { mutableStateOf<String?>(null) }
+    val latestStreamUrl by rememberUpdatedState(state.selectedStream?.url)
+
+    LaunchedEffect(audioNormalizer, audioSessionId, state.normalizeAudio, castState.isCasting) {
+        audioNormalizer.apply(
+            audioSessionId = audioSessionId,
+            enabled = state.normalizeAudio && !castState.isCasting,
+        )
+    }
+
     // --- player listener
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(sessionId: Int) {
+                audioSessionId = sessionId
+            }
+
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (playing) {
+                    renderedStreamUrl = latestStreamUrl
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -807,6 +838,7 @@ fun PlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                     playbackError = null
+                    renderedStreamUrl = latestStreamUrl
                 }
                 // A genuine end only. Switching episode calls clearMediaItems() on the player
                 // that is still prepared, and media3 reports removing the current item with
@@ -840,11 +872,13 @@ fun PlayerScreen(
             }
 
             override fun onRenderedFirstFrame() {
+                renderedStreamUrl = latestStreamUrl
                 android.util.Log.i(TAG, "first frame rendered")
             }
         }
         exoPlayer.addListener(listener)
         onDispose {
+            audioNormalizer.release()
             exoPlayer.removeListener(listener)
             // Unbind before releasing: a released player left attached keeps the
             // surface and renders black.
@@ -1284,6 +1318,11 @@ fun PlayerScreen(
         onDismiss = { keepTempPrompt = null },
     )
 
+    val playerDarkTokens = remember { wbThemeTokens(AppTheme.CINEMA_DARK) }
+    WatchBoxDynamicThemeOverride(
+        tokens = playerDarkTokens,
+        updateSystemBars = false,
+    ) {
     PlayerViewport(
         portrait = portraitPlayer,
         modifier = modifier
@@ -1555,7 +1594,10 @@ fun PlayerScreen(
         // its touch height, the timecode row and the pill row, all of which scale with
         // screen width. Animated so both rise and settle with the overlay instead of
         // jumping between two positions.
-        val controlsUp = (portraitPlayer || controlsVisible) && !state.locked && !state.isResolving
+        val controlsUp = (portraitPlayer || controlsVisible) &&
+            !state.locked &&
+            !state.isResolving &&
+            !noServersFound
         // The subtitles clear the same stack but need no button clearance, and they have
         // their own resting gap, so they animate on a slightly smaller value.
         val subtitleLift by animateDpAsState(
@@ -1603,27 +1645,66 @@ fun PlayerScreen(
         )
 
         // --- states
-        when {
-            // A bare spinner said nothing about whether anything was happening.
-            // The source resolves every server inside one call and reports no
-            // progress, so rather than inventing per-server steps this says what
-            // is true: it is searching, and for how long.
-            state.isResolving -> WbLoadingStatus(
-                label = stringResource(R.string.player_resolving),
-                seconds = state.resolveSeconds,
-                slowLabel = stringResource(
-                    R.string.player_resolving_slow,
-                    state.resolveSeconds,
-                ),
-            )
+        val currentStreamUrl = state.selectedStream?.url
+        val hasRenderedFirstFrame = currentStreamUrl != null && renderedStreamUrl == currentStreamUrl
+        val showLogoLoader = state.isResolving ||
+            (currentStreamUrl != null && !hasRenderedFirstFrame && !castState.isCasting && playbackError == null)
 
-            state.errorMessage != null && state.selectedStream == null -> SourceErrorState(
-                title = stringResource(R.string.error_no_source),
-                body = state.errorMessage,
-                onRetry = viewModel::retry,
-                verificationRequest = state.verificationRequest,
-                modifier = Modifier.align(Alignment.Center),
+        // Start playback unobstructed once loading completes (unless a side panel is open).
+        LaunchedEffect(hasRenderedFirstFrame) {
+            if (hasRenderedFirstFrame && openPanel == PlayerPanel.NONE) {
+                controlsVisible = false
+            }
+        }
+        AnimatedVisibility(
+            visible = showLogoLoader,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(280)),
+        ) {
+            val serverName = state.selectedStream?.facets?.server?.takeIf { it.isNotBlank() }
+            val loadingStatus = when {
+                state.isResolving -> stringResource(R.string.player_resolving)
+                serverName != null -> stringResource(R.string.player_loading_server, serverName)
+                else -> stringResource(R.string.player_loading_stream)
+            }
+            val slowSecondary = if (state.isResolving && state.resolveSeconds >= 5) {
+                stringResource(R.string.player_resolving_slow, state.resolveSeconds)
+            } else {
+                null
+            }
+            PlayerLogoLoadingOverlay(
+                logoUrl = state.detail?.logoUrl,
+                backdropUrl = state.detail?.heroImage,
+                title = state.title,
+                episodeLabel = state.episodeLabel,
+                statusLabel = loadingStatus,
+                secondaryLabel = slowSecondary,
             )
+        }
+
+        when {
+            state.isResolving -> Unit
+
+            noServersFound -> {
+                SourceErrorState(
+                    title = stringResource(R.string.error_no_source),
+                    body = state.errorMessage,
+                    onRetry = viewModel::retry,
+                    verificationRequest = state.verificationRequest,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                WbBackButton(
+                    onClick = {
+                        flushCurrentProgress()
+                        leaveAfterTempCheck(onBack)
+                    },
+                    frameless = true,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 12.dp, top = 12.dp),
+                )
+            }
 
             // A failed stream otherwise sat behind the buffering spinner with no
             // way to tell it apart from a slow one, so the user waited on
@@ -1710,13 +1791,13 @@ fun PlayerScreen(
         )
 
         // --- controls
-        if (portraitPlayer && !state.locked) {
+        if (portraitPlayer && !state.locked && !noServersFound) {
             ShortReelsControls(
                 state = state,
                 isPlaying = transportIsPlaying(),
                 isBuffering = isBuffering && !castState.isCasting && playbackError == null,
                 showPlaybackControl = controlsVisible,
-                hideTransport = playbackError != null,
+                hideTransport = playbackError != null || showLogoLoader,
                 seekable = tempStream != null || state.selectedStream?.canSeek != false,
                 positionMs = positionMs,
                 durationMs = durationMs,
@@ -1740,7 +1821,11 @@ fun PlayerScreen(
             )
         }
         AnimatedVisibility(
-            visible = !portraitPlayer && controlsVisible && !state.locked && !state.isResolving,
+            visible = !portraitPlayer &&
+                controlsVisible &&
+                !state.locked &&
+                !state.isResolving &&
+                !noServersFound,
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
@@ -1756,8 +1841,9 @@ fun PlayerScreen(
                 // playing elsewhere reads as a fault. A failed stream stops buffering too, so
                 // the spinner gives way to the error rather than sitting on top of it.
                 isBuffering = isBuffering && !castState.isCasting && playbackError == null,
-                // The error message is centred, and so is the transport row.
-                hideTransport = playbackError != null,
+                // Hide the center transport controls while an error OR the logo loading screen is
+                // showing so they never overlap the centered logo or error message.
+                hideTransport = playbackError != null || showLogoLoader,
                 // A temp-file stream seeks within what has downloaded.
                 seekable = tempStream != null || state.selectedStream?.canSeek != false,
                 downloadPercent = tempProgress
@@ -1798,6 +1884,7 @@ fun PlayerScreen(
                 },
                 onToggleLock = { viewModel.setLocked(true) },
                 onCycleAspect = viewModel::cycleAspect,
+                onToggleNormalizeAudio = viewModel::toggleNormalizeAudio,
                 onOpenPanel = { openPanel = it },
                 isCasting = castState.isCasting,
                 castDeviceName = castState.deviceName,
@@ -1896,11 +1983,13 @@ fun PlayerScreen(
             onSelectStream = { stream: StreamOption ->
                 viewModel.selectStream(stream)
                 openPanel = PlayerPanel.NONE
+                controlsVisible = false
             },
             onVerifyServer = { verification ->
                 pendingVerificationServer = verification.server
                 openServerWebView(verification.request)
             },
+            onToggleNormalizeAudio = viewModel::toggleNormalizeAudio,
             onSelectSubtitle = { index ->
                 viewModel.selectSubtitle(index)
 
@@ -1958,6 +2047,7 @@ fun PlayerScreen(
             onResetSubtitleOffset = { viewModel.setSubtitleOffset(0L) },
             onOpenSubtitleSync = { openPanel = PlayerPanel.SUBTITLE_SYNC },
         )
+    }
     }
 }
 

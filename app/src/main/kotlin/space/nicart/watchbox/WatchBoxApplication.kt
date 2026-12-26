@@ -4,22 +4,38 @@ import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
+import coil.imageLoader
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import space.nicart.watchbox.ui.home.DarkBackgroundLogoTransformation
 import eu.kanade.tachiyomi.network.NetworkHelper
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicInteger
 import space.nicart.watchbox.core.network.DailyImageCacheInterceptor
 import space.nicart.watchbox.core.network.HttpClientFactory
 import space.nicart.watchbox.core.network.StaleOnErrorImageInterceptor
 import space.nicart.watchbox.core.network.ensureDailyImageCachePolicy
 import space.nicart.watchbox.core.system.AppCacheManager
 import space.nicart.watchbox.cast.CastManager
+import space.nicart.watchbox.data.local.ARTWORK_LANGUAGE_DEFAULT
+import space.nicart.watchbox.data.local.TmdbHomeCache
 import space.nicart.watchbox.data.local.WatchBoxStore
 import space.nicart.watchbox.data.remote.TmdbApi
 import space.nicart.watchbox.data.remote.CountryResolver
+import space.nicart.watchbox.data.remote.DesktopBrowseApi
 import space.nicart.watchbox.data.remote.UpdateChecker
 import space.nicart.watchbox.data.remote.UpdateInstaller
 import space.nicart.watchbox.extension.ExtensionInstaller
@@ -33,6 +49,9 @@ import space.nicart.watchbox.data.remote.SheguRatingApi
 import space.nicart.watchbox.data.remote.FallbackTrailers
 import space.nicart.watchbox.data.remote.TmdbType
 import space.nicart.watchbox.data.remote.WeCollegeTrailerApi
+import space.nicart.watchbox.data.remote.ItunesSoundtrackApi
+import space.nicart.watchbox.data.remote.StreamingAvailabilityApi
+import space.nicart.watchbox.data.remote.WikipediaPersonApi
 import space.nicart.watchbox.data.remote.YouTubeTrailerApi
 import space.nicart.watchbox.data.remote.WikidataRatingApi
 import space.nicart.watchbox.domain.AnimeRepository
@@ -49,6 +68,7 @@ import space.nicart.watchbox.download.DownloadStreamResolver
 import space.nicart.watchbox.download.MediaDownloadService
 import space.nicart.watchbox.download.FfmpegDownloader
 import space.nicart.watchbox.data.remote.IntroDbApi
+import space.nicart.watchbox.ui.download.BatchDownloadCoordinator
 
 /**
  * Application + service locator.
@@ -117,6 +137,22 @@ class WatchBoxApplication : Application(), ImageLoaderFactory {
                 .distinctUntilChanged()
                 .collect { container.setArtworkLanguage(it) }
         }
+
+        // Automatically downloads and installs extension updates whenever enabled (default on)
+        // and new versions are detected across configured repositories.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            combine(
+                container.store.settings
+                    .map { it.autoUpdateExtensions }
+                    .distinctUntilChanged(),
+                container.extensionManager.updateCount,
+            ) { autoUpdate, count -> autoUpdate && count > 0 }
+                .collect { shouldUpdate ->
+                    if (shouldUpdate) {
+                        runCatching { container.extensionManager.updateAllAvailable() }
+                    }
+                }
+        }
     }
 
     /**
@@ -151,10 +187,12 @@ class WatchBoxApplication : Application(), ImageLoaderFactory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(imageCacheDir)
-                    .maxSizeBytes(256L * 1024 * 1024)
+                    .maxSizeBytes(512L * 1024 * 1024)
                     .build()
             }
-            .respectCacheHeaders(true)
+            // Serve cached images directly from disk across restarts without HTTP revalidation
+            // latency; explicit cache clears live in Settings -> Storage.
+            .respectCacheHeaders(false)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
@@ -179,25 +217,103 @@ class AppContainer(
 
     private val plainClient: HttpClient = HttpClientFactory.createPlainClient()
 
+    private val trailerClient: HttpClient = HttpClientFactory.createTrailerClient()
+
     private val repoApi = ExtensionRepoApi(plainClient)
+
+    private val artworkCacheDir = application.cacheDir.resolve(AppCacheManager.ARTWORK_CACHE_DIR)
+
+    val tmdbHomeCache = TmdbHomeCache(artworkCacheDir)
 
     /**
      * Artwork enrichment only. Extensions expose a portrait poster and nothing
      * else, so backdrops, title logos and episode stills come from here.
      *
-     * Backed by a 24-hour disk cache so resolved artwork URLs survive app restarts
-     * and refresh daily instead of querying TMDB on every launch.
+     * Backed by a persistent disk cache so resolved artwork URLs survive app restarts.
      */
     private val tmdbApi = TmdbApi(
         client = plainClient,
         apiKey = BuildConfig.TMDB_API_KEY,
-        diskCacheDir = application.cacheDir.resolve(AppCacheManager.ARTWORK_CACHE_DIR),
+        diskCacheDir = artworkCacheDir,
     )
+
+    /** Warms Coil's disk cache with homepage posters, backdrops, and logos for instant reopens. */
+    val prefetchImages: (List<String>) -> Unit = { urls ->
+        val loader = application.imageLoader
+        urls.forEach { url ->
+            val request = ImageRequest.Builder(application)
+                .data(url)
+                .diskCacheKey(url)
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+            loader.enqueue(request)
+        }
+    }
+
+    /**
+     * Preloads every URL in [urls] through Coil (disk + memory cache) with bounded concurrency
+     * and invokes [onProgress] after each image completes so the startup packing animation
+     * reflects real homepage image readiness.
+     */
+    val preloadImagesWithProgress: suspend (List<String>, (Int, Int) -> Unit) -> Unit = { rawUrls, onProgress ->
+        val urls = rawUrls.filter { it.isNotBlank() }.distinct()
+        val total = urls.size
+        if (total == 0) {
+            onProgress(0, 0)
+        } else {
+            val loader = application.imageLoader
+            val completed = AtomicInteger(0)
+            val gate = Semaphore(8)
+            onProgress(0, total)
+            withTimeoutOrNull(14_000L) {
+                coroutineScope {
+                    urls.map { url ->
+                        async(Dispatchers.IO) {
+                            gate.withPermit {
+                                withTimeoutOrNull(4_500L) {
+                                    val isDarkLogo = url.endsWith("#dark-logo")
+                                    val isHd = url.endsWith("#hd")
+                                    val cleanUrl = when {
+                                        isDarkLogo -> url.removeSuffix("#dark-logo")
+                                        isHd -> url.removeSuffix("#hd")
+                                        else -> url
+                                    }
+                                    val request = ImageRequest.Builder(application)
+                                        .data(cleanUrl)
+                                        .memoryCacheKey(url)
+                                        .diskCacheKey(cleanUrl)
+                                        .memoryCachePolicy(CachePolicy.ENABLED)
+                                        .diskCachePolicy(CachePolicy.ENABLED)
+                                        .apply {
+                                            if (isDarkLogo) {
+                                                allowHardware(false)
+                                                transformations(DarkBackgroundLogoTransformation)
+                                            }
+                                            if (isHd) {
+                                                precision(Precision.EXACT)
+                                            }
+                                        }
+                                        .build()
+                                    runCatching { loader.execute(request) }
+                                }
+                                onProgress(completed.incrementAndGet(), total)
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+            onProgress(total, total)
+        }
+    }
 
     val cacheManager = AppCacheManager(
         context = application,
         networkHelper = networkHelper,
-        clearArtworkCache = { tmdbApi.clearCache() },
+        clearArtworkCache = {
+            tmdbApi.clearCache()
+            tmdbHomeCache.clear()
+        },
     )
 
     private val installer = ExtensionInstaller(application, plainClient)
@@ -226,23 +342,43 @@ class AppContainer(
         // behind it retires shegu, which stopped answering (Cloudflare 1033); it resolves
         // TMDB's own video keys to a playable HLS manifest.
         trailerProvider = FallbackTrailers(
-            WeCollegeTrailerApi(plainClient),
+            WeCollegeTrailerApi(trailerClient),
             YouTubeTrailerApi(
-                client = plainClient,
+                client = trailerClient,
                 videos = { tmdbId, isMovie ->
                     tmdbApi.videos(tmdbId, if (isMovie) TmdbType.MOVIE else TmdbType.TV)
                 },
             ),
         ),
+        wikipedia = WikipediaPersonApi(plainClient),
+        desktopBrowse = DesktopBrowseApi(plainClient, tmdbApi),
+        soundtrackApi = ItunesSoundtrackApi(plainClient),
+        streamingAvailability = StreamingAvailabilityApi(plainClient),
+        streamingAvailabilityKey = { store.currentSettings().streamingAvailabilityApiKey },
     )
+
+    @Volatile
+    private var appliedArtworkLanguage: String? = null
 
     /**
      * Applies the artwork-language preference.
      *
      * Exposed on the container because [tmdbApi] is private to it: the language belongs to
      * the artwork layer, and nothing outside needs a handle on the client itself.
+     *
+     * The persisted weekly [tmdbHomeCache] is already keyed by language, so we only clear it
+     * when the user explicitly switches away from an already-applied language — never on the
+     * initial startup emission, which would wipe the cold-start cache on every launch.
      */
-    fun setArtworkLanguage(code: String) = tmdbApi.setArtworkLanguage(code)
+    fun setArtworkLanguage(code: String) {
+        val normalized = code.trim().lowercase().ifBlank { ARTWORK_LANGUAGE_DEFAULT }
+        val previous = appliedArtworkLanguage
+        appliedArtworkLanguage = normalized
+        tmdbApi.setArtworkLanguage(normalized)
+        if (previous != null && previous != normalized) {
+            tmdbHomeCache.clear()
+        }
+    }
 
     /** Online subtitle search, on the shared app-level client. */
     /**
@@ -338,5 +474,11 @@ class AppContainer(
         resolver = downloadStreamResolver,
         repository = repository,
         subtitleRepository = subtitleRepository,
+    )
+
+    val batchDownloads = BatchDownloadCoordinator(
+        repository = repository,
+        downloads = downloadController,
+        store = store,
     )
 }

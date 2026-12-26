@@ -3,6 +3,7 @@ package space.nicart.watchbox.data.remote
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlinx.coroutines.runBlocking
 import space.nicart.watchbox.data.remote.SheguTrailerApi.Companion.parse
 
 /**
@@ -111,5 +112,40 @@ class TrailerProviderTest {
     fun `ignores fields it does not know`() {
         val body = """{"url":"https://x.test/a.mp4","mime":"video/mp4","quality":"1080p","added":9}"""
         assertEquals("https://x.test/a.mp4", parse(body)?.url)
+    }
+
+    @Test
+    fun `FallbackTrailers skips excluded failed primary URL and advances to fallback`() = runBlocking {
+        val primary = object : TrailerProvider {
+            override suspend fun trailer(tmdbId: Int, isMovie: Boolean): Trailer =
+                Trailer("https://primary.test/broken.mp4", "video/mp4")
+        }
+        val secondary = object : TrailerProvider {
+            override suspend fun trailer(tmdbId: Int, isMovie: Boolean): Trailer =
+                Trailer("https://fallback.test/working.m3u8", "application/x-mpegURL")
+        }
+        val chain = FallbackTrailers(primary, secondary)
+
+        // First pick comes from primary
+        assertEquals("https://primary.test/broken.mp4", chain.trailer(550, "tt0137523", true)?.url)
+
+        // After primary's URL fails inside ExoPlayer, excluding it advances seamlessly to secondary
+        val failover = chain.trailerExcluding(
+            tmdbId = 550,
+            imdbId = "tt0137523",
+            isMovie = true,
+            excludedUrls = setOf("https://primary.test/broken.mp4"),
+        )
+        assertEquals("https://fallback.test/working.m3u8", failover?.url)
+
+        // Excluding both returns null so the hero stays on its still backdrop
+        assertNull(
+            chain.trailerExcluding(
+                tmdbId = 550,
+                imdbId = "tt0137523",
+                isMovie = true,
+                excludedUrls = setOf("https://primary.test/broken.mp4", "https://fallback.test/working.m3u8"),
+            ),
+        )
     }
 }

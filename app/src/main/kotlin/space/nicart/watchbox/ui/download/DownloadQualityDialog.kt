@@ -1,5 +1,9 @@
 package space.nicart.watchbox.ui.download
 
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,11 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAddCheck
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -52,19 +58,36 @@ import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.adaptiveFocus
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.wb
+import space.nicart.watchbox.data.local.DownloadState
 import space.nicart.watchbox.data.remote.SubtitleResult
+import space.nicart.watchbox.domain.EpisodeEntry
 import space.nicart.watchbox.domain.ServerVerification
 import space.nicart.watchbox.domain.StreamOption
 import space.nicart.watchbox.domain.SubtitleOption
+import space.nicart.watchbox.ui.detail.episodeListHeading
 import space.nicart.watchbox.ui.player.facets
+import space.nicart.watchbox.ui.player.groupEpisodesBySeason
 import space.nicart.watchbox.ui.player.serverOptions
 
 /** What the picker is showing. */
 sealed interface DownloadPickerState {
     data object Hidden : DownloadPickerState
 
+    /**
+     * Step 1 for series batch downloads: lets the viewer check/uncheck which episodes to queue
+     * before picking the server & quality that will be applied across all selected episodes.
+     */
+    data class SelectEpisodes(
+        val episodes: List<EpisodeEntry>,
+        val selectedUrls: Set<String>,
+        val isShortReels: Boolean = false,
+    ) : DownloadPickerState
+
     /** Streams are being resolved, which takes as long as opening the player does. */
-    data class Resolving(val episodeUrl: String) : DownloadPickerState
+    data class Resolving(
+        val episodeUrl: String,
+        val batchEpisodeUrls: List<String> = emptyList(),
+    ) : DownloadPickerState
 
     data class Ready(
         val episodeUrl: String,
@@ -91,7 +114,11 @@ sealed interface DownloadPickerState {
         val verificationServers: List<ServerVerification> = emptyList(),
         /** Servers currently re-resolving after the user completed manual verification. */
         val verifyingServers: Set<String> = emptySet(),
-    ) : DownloadPickerState
+        /** Non-empty (> 1) when picking server & quality for a multi-episode batch download. */
+        val batchEpisodeUrls: List<String> = emptyList(),
+    ) : DownloadPickerState {
+        val isBatch: Boolean get() = batchEpisodeUrls.size > 1
+    }
 
     /**
      * Looking for subtitles to offer alongside the stream's own.
@@ -128,16 +155,22 @@ sealed interface DownloadPickerState {
         val message: String,
         val episodeUrl: String = "",
         val verificationRequest: Request? = null,
+        val batchEpisodeUrls: List<String> = emptyList(),
     ) : DownloadPickerState
 }
 
 /**
- * Download picker modal: resolves streams, surfaces Cloudflare-gated servers for manual WebView
- * verification, groups streams by quality (one entry per server), and optionally picks a subtitle.
+ * Download picker modal: supports batch episode selection with checkboxes, resolves streams,
+ * surfaces Cloudflare-gated servers for manual WebView verification, groups streams by quality
+ * (one entry per server), and optionally picks a subtitle for single-episode downloads.
  */
 @Composable
 fun DownloadQualityDialog(
     state: DownloadPickerState,
+    downloadStatus: Map<String, EpisodeDownloadStatus> = emptyMap(),
+    onToggleBatchEpisode: (String) -> Unit = {},
+    onSetBatchSelection: (Set<String>) -> Unit = {},
+    onProceedBatchSelection: () -> Unit = {},
     onPick: (StreamOption) -> Unit,
     /** Downloads the video with the chosen subtitle alongside it. */
     onPickSubtitle: (SubtitleResult) -> Unit = {},
@@ -155,6 +188,7 @@ fun DownloadQualityDialog(
 
     val tokens = MaterialTheme.wb
     val dialogShape = RoundedCornerShape(22.dp)
+    val isSelectStep = state is DownloadPickerState.SelectEpisodes
     val isSubtitleStep = state is DownloadPickerState.FindingSubtitles ||
         state is DownloadPickerState.SubtitleChoice
     val isError = state is DownloadPickerState.Failed
@@ -206,6 +240,7 @@ fun DownloadQualityDialog(
                     Icon(
                         imageVector = when {
                             isError -> Icons.Rounded.ErrorOutline
+                            isSelectStep -> Icons.AutoMirrored.Rounded.PlaylistAddCheck
                             isSubtitleStep -> Icons.Rounded.Subtitles
                             else -> Icons.Rounded.Download
                         },
@@ -221,10 +256,10 @@ fun DownloadQualityDialog(
                 ) {
                     Text(
                         text = stringResource(
-                            if (isSubtitleStep) {
-                                R.string.download_pick_subtitle
-                            } else {
-                                R.string.download_pick_quality
+                            when {
+                                isSelectStep -> R.string.download_batch_title
+                                isSubtitleStep -> R.string.download_pick_subtitle
+                                else -> R.string.download_pick_quality
                             },
                         ),
                         style = MaterialTheme.typography.titleMedium,
@@ -233,14 +268,35 @@ fun DownloadQualityDialog(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (state is DownloadPickerState.Ready) {
-                        Text(
-                            text = state.episodeLabel,
+                    when (state) {
+                        is DownloadPickerState.SelectEpisodes -> Text(
+                            text = stringResource(
+                                R.string.download_batch_selected_count,
+                                state.selectedUrls.size,
+                                state.episodes.size,
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = tokens.colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+
+                        is DownloadPickerState.Ready -> Text(
+                            text = if (state.isBatch) {
+                                stringResource(
+                                    R.string.download_batch_quality_subtitle,
+                                    state.batchEpisodeUrls.size,
+                                )
+                            } else {
+                                state.episodeLabel
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tokens.colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
+                        else -> Unit
                     }
                 }
 
@@ -255,6 +311,17 @@ fun DownloadQualityDialog(
                     .padding(horizontal = 18.dp, vertical = 16.dp),
             ) {
                 when (state) {
+                    is DownloadPickerState.SelectEpisodes -> {
+                        BatchEpisodeSelectionContent(
+                            state = state,
+                            downloadStatus = downloadStatus,
+                            onToggleEpisode = onToggleBatchEpisode,
+                            onSetSelection = onSetBatchSelection,
+                            onContinue = onProceedBatchSelection,
+                            onDismiss = onDismiss,
+                        )
+                    }
+
                     is DownloadPickerState.Resolving -> {
                         LoadingStateCard(label = stringResource(R.string.download_resolving))
                     }
@@ -288,7 +355,11 @@ fun DownloadQualityDialog(
 
                     is DownloadPickerState.Ready -> {
                         Text(
-                            text = stringResource(R.string.download_pick_quality_summary),
+                            text = if (state.isBatch) {
+                                stringResource(R.string.download_batch_quality_summary)
+                            } else {
+                                stringResource(R.string.download_pick_quality_summary)
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.colors.textMuted,
                         )
@@ -838,8 +909,7 @@ private fun SubtitleResultRow(result: SubtitleResult, onClick: () -> Unit) {
             .fillMaxWidth()
             .adaptiveFocus(interaction, shape, scale = false)
             .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .background(tokens.colors.surfaceContainerHigh)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -878,8 +948,7 @@ private fun IncludedSubtitleRow(subtitle: SubtitleOption) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .background(tokens.colors.surfaceContainerHigh)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -919,7 +988,7 @@ private fun WatchlistCheckRow(checked: Boolean, onCheckedChange: (Boolean) -> Un
             .fillMaxWidth()
             .adaptiveFocus(interaction, shape, scale = false)
             .clip(shape)
-            .background(tokens.colors.surfaceCard)
+            .background(tokens.colors.surfaceContainerLow)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -942,6 +1011,341 @@ private fun WatchlistCheckRow(checked: Boolean, onCheckedChange: (Boolean) -> Un
             style = MaterialTheme.typography.bodyMedium,
             color = tokens.colors.textSecondary,
         )
+    }
+}
+
+@Composable
+private fun BatchEpisodeSelectionContent(
+    state: DownloadPickerState.SelectEpisodes,
+    downloadStatus: Map<String, EpisodeDownloadStatus>,
+    onToggleEpisode: (String) -> Unit,
+    onSetSelection: (Set<String>) -> Unit,
+    onContinue: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val seasonGroups = remember(state.episodes) { groupEpisodesBySeason(state.episodes) }
+    val showSeasonHeaders = seasonGroups.size > 1
+    val allUrls = remember(state.episodes) { state.episodes.map { it.url }.toSet() }
+    val airedUrls = remember(state.episodes) {
+        val now = System.currentTimeMillis()
+        state.episodes.filterNot { it.isNotYetAired(now) }.map { it.url }.toSet()
+    }
+    val undownloadedUrls = remember(state.episodes, downloadStatus) {
+        val now = System.currentTimeMillis()
+        state.episodes.filter { ep ->
+            val st = downloadStatus[ep.url]?.state
+            (st == null || st == DownloadState.FAILED) && !ep.isNotYetAired(now)
+        }.map { it.url }.toSet()
+    }
+    val selectAllTarget = airedUrls.ifEmpty { allUrls }
+    val allSelected = selectAllTarget.isNotEmpty() && selectAllTarget.all { it in state.selectedUrls }
+
+    // Quick selection chips: Select all / Clear, Not downloaded, and per-season toggles.
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        item(key = "toggle-all") {
+            BatchQuickChip(
+                label = stringResource(
+                    if (allSelected) R.string.download_batch_clear else R.string.download_batch_select_all,
+                ),
+                selected = allSelected,
+                onClick = { onSetSelection(if (allSelected) emptySet() else selectAllTarget) },
+            )
+        }
+        if (undownloadedUrls.isNotEmpty() && undownloadedUrls != selectAllTarget) {
+            val isExactUndownloaded = state.selectedUrls == undownloadedUrls
+            item(key = "undownloaded") {
+                BatchQuickChip(
+                    label = stringResource(R.string.download_batch_select_undownloaded),
+                    selected = isExactUndownloaded,
+                    onClick = { onSetSelection(undownloadedUrls) },
+                )
+            }
+        }
+        if (showSeasonHeaders) {
+            items(seasonGroups, key = { "season-chip-${it.season ?: -1}" }) { group ->
+                val groupAiredUrls = group.episodes.filter { it.url in airedUrls }.map { it.url }.toSet()
+                val groupTargetUrls = groupAiredUrls.ifEmpty { group.episodes.map { it.url }.toSet() }
+                val groupAllSelected = groupTargetUrls.isNotEmpty() && groupTargetUrls.all { it in state.selectedUrls }
+                val seasonLabel = group.season?.let { "Season $it" }
+                    ?: stringResource(R.string.detail_episodes)
+                BatchQuickChip(
+                    label = seasonLabel,
+                    selected = groupAllSelected,
+                    onClick = {
+                        val next = if (groupAllSelected) {
+                            state.selectedUrls - group.episodes.map { it.url }.toSet()
+                        } else {
+                            state.selectedUrls + groupTargetUrls
+                        }
+                        onSetSelection(next)
+                    },
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    LazyColumn(
+        modifier = Modifier.heightIn(max = LIST_MAX_HEIGHT),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        seasonGroups.forEach { group ->
+            if (showSeasonHeaders) {
+                item(key = "batch-season-${group.season ?: -1}") {
+                    val seasonLabel = group.season?.let { "Season $it" }
+                        ?: stringResource(R.string.detail_episodes)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = seasonLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.colors.accent,
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            thickness = 0.75.dp,
+                            color = tokens.colors.borderSubtle,
+                        )
+                    }
+                }
+            }
+            items(
+                items = group.episodes,
+                key = { "batch-ep-${it.url}" },
+            ) { episode ->
+                val checked = episode.url in state.selectedUrls
+                val status = downloadStatus[episode.url]
+                BatchEpisodeCheckboxRow(
+                    episode = episode,
+                    checked = checked,
+                    status = status,
+                    onToggle = { onToggleEpisode(episode.url) },
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ModalActionButton(
+            label = stringResource(R.string.download_delete_cancel),
+            onClick = onDismiss,
+        )
+        val count = state.selectedUrls.size
+        val continueInteraction = rememberFocusInteraction()
+        val buttonShape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
+        val enabled = count > 0
+        Row(
+            modifier = Modifier
+                .adaptiveFocus(continueInteraction, buttonShape, scale = false)
+                .cinemaPressScale(continueInteraction)
+                .clip(buttonShape)
+                .background(
+                    if (enabled) tokens.colors.heroPrimaryCta else tokens.colors.surfaceContainerHigh,
+                )
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = continueInteraction,
+                    indication = LocalIndication.current,
+                    onClick = onContinue,
+                )
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Download,
+                contentDescription = null,
+                tint = if (enabled) tokens.colors.heroOnPrimaryCta else tokens.colors.textMuted,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(
+                    if (state.isShortReels) {
+                        R.string.download_batch_start_direct
+                    } else {
+                        R.string.download_batch_next_quality
+                    },
+                    count,
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = if (enabled) tokens.colors.heroOnPrimaryCta else tokens.colors.textMuted,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BatchQuickChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = rememberFocusInteraction()
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = Modifier
+            .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
+            .clip(shape)
+            .background(
+                if (selected) tokens.colors.accent.copy(alpha = 0.18f) else tokens.colors.surfaceContainerLow,
+            )
+            .border(
+                width = 1.dp,
+                color = if (selected) tokens.colors.accent.copy(alpha = 0.55f) else tokens.colors.borderSubtle,
+                shape = shape,
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) tokens.colors.accent else tokens.colors.textSecondary,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun BatchEpisodeCheckboxRow(
+    episode: EpisodeEntry,
+    checked: Boolean,
+    status: EpisodeDownloadStatus?,
+    onToggle: () -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = rememberFocusInteraction()
+    val shape = RoundedCornerShape(12.dp)
+    val parsedHeading = remember(episode.url, episode.name, episode.tmdbName) {
+        episode.episodeListHeading()
+    }
+    val unaired = remember(episode.url, episode.airDate, episode.dateUpload, episode.name) {
+        episode.isNotYetAired()
+    }
+    val badgeText = when (status?.state) {
+        DownloadState.COMPLETED -> stringResource(R.string.download_batch_status_downloaded)
+        DownloadState.QUEUED,
+        DownloadState.DOWNLOADING,
+        DownloadState.PAUSED,
+        -> stringResource(R.string.download_batch_status_active)
+        else -> when {
+            !parsedHeading.airTag.isNullOrBlank() -> parsedHeading.airTag
+            unaired -> stringResource(R.string.download_batch_status_unaired)
+            else -> null
+        }
+    }
+    val episodeNumber = episode.number.takeIf { it > 0f }?.let { n ->
+        if (n % 1f == 0f) n.toInt().toString() else n.toString()
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .adaptiveFocus(interaction, shape, scale = false)
+            .clip(shape)
+            .background(
+                if (checked) {
+                    tokens.colors.accent.copy(alpha = 0.10f)
+                } else {
+                    tokens.colors.surfaceContainerLow
+                },
+            )
+            .border(
+                width = 1.dp,
+                color = if (checked) tokens.colors.accent.copy(alpha = 0.35f) else Color.Transparent,
+                shape = shape,
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onToggle,
+            )
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = null,
+            colors = CheckboxDefaults.colors(
+                checkedColor = tokens.colors.accent,
+                uncheckedColor = tokens.colors.textMuted,
+            ),
+        )
+
+        if (episodeNumber != null) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(tokens.colors.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = episodeNumber,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.colors.textSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Text(
+            text = parsedHeading.title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (unaired && !checked) tokens.colors.textSecondary else tokens.colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+
+        if (badgeText != null) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(tokens.colors.surfaceContainerHigh)
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (status?.state == DownloadState.COMPLETED) {
+                        tokens.colors.accent
+                    } else {
+                        tokens.colors.textMuted
+                    },
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 

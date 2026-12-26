@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +20,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,10 +31,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,49 +47,59 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.ui.DisplayFont
+import space.nicart.watchbox.core.ui.GlassVariant
 import space.nicart.watchbox.core.ui.LocalLayoutMetrics
 import space.nicart.watchbox.core.ui.LocalPosterScale
+import space.nicart.watchbox.core.ui.LocalReduceMotion
+import space.nicart.watchbox.core.ui.WbMotion
 import space.nicart.watchbox.core.ui.WbTokens
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.cinemaPressScale
+import space.nicart.watchbox.core.ui.cinemaSharedElement
+import space.nicart.watchbox.core.ui.liquidGlass
+import space.nicart.watchbox.core.ui.tvParallaxContent
 import space.nicart.watchbox.core.ui.wb
+import space.nicart.watchbox.core.ui.wbType
+import space.nicart.watchbox.data.local.WatchHistoryEntry
 import space.nicart.watchbox.domain.AnimeCard
 
 /**
- * Poster rails and cards.
- *
- * Metrics are taken from NuvioMobile `core/ui/ShelfComponents.kt` and
- * `PosterCardStyleRepository.kt`:
- *   width 126dp, height 189dp (3:2), corner radius 12dp, item spacing 10dp,
- *   header-to-row gap 10dp.
+ * Borderless Hybrid Cinema poster rails, ranked Top-10 cards, 16:9 Continue Watching cards,
+ * and Disney+ inspired Brand-Hub tiles.
  */
 object PosterMetrics {
-    val Width: Dp = 136.dp
-    val Height: Dp = 212.dp
+    val Width: Dp = 122.dp
+    val Height: Dp = 180.dp
     val CornerRadius: Dp = 12.dp
-    val ItemSpacing: Dp = 10.dp
+    val ItemSpacing: Dp = 11.dp
     val HeaderGap: Dp = 10.dp
 
-    /** Tall cinema portrait poster aspect (width / height ≈ 2:3.12). */
-    const val PORTRAIT_ASPECT = 0.64f
+    const val PORTRAIT_ASPECT = 0.68f
     const val LANDSCAPE_ASPECT = 1.77f
 
     /** Landscape resume card width. */
     val LandscapeWidth: Dp = 126.dp * (180f / 110f)
 }
 
-/** Section horizontal padding by width (`HomeSectionLayout.kt:6-12`). */
+/** Section horizontal padding by width. */
 @Composable
 fun sectionHorizontalPadding(maxWidth: Dp): Dp {
     val metrics = LocalLayoutMetrics.current
@@ -99,10 +115,7 @@ fun sectionHorizontalPadding(maxWidth: Dp): Dp {
 }
 
 /**
- * A titled horizontal rail (`NuvioShelfSection`).
- *
- * Row content padding equals the section padding so items bleed to the screen
- * edge while scrolling.
+ * A titled horizontal cinema rail.
  */
 @Composable
 fun <T> WbShelfSection(
@@ -140,7 +153,48 @@ fun <T> WbShelfSection(
     }
 }
 
-/** Section header with leading accent bar (or custom leading slot), optional badge, and View all button. */
+/**
+ * Ranked variant of [WbShelfSection] passing the 1-based rank index for Netflix Top-10 shelves.
+ */
+@Composable
+fun <T> WbRankedShelfSection(
+    title: String,
+    items: List<T>,
+    key: (T) -> Any,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 16.dp,
+    leadingContent: (@Composable () -> Unit)? = null,
+    onViewAll: (() -> Unit)? = null,
+    itemContent: @Composable (rank: Int, item: T) -> Unit,
+) {
+    if (items.isEmpty()) return
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(PosterMetrics.HeaderGap),
+    ) {
+        WbShelfHeader(
+            title = title,
+            leadingContent = leadingContent,
+            onViewAll = onViewAll,
+            modifier = Modifier.padding(horizontal = horizontalPadding),
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            itemsIndexed(items = items, key = { _, item -> key(item) }) { index, item ->
+                itemContent(index + 1, item)
+            }
+        }
+    }
+}
+
+/**
+ * Apple TV / Disney+ editorial shelf header: bold clean title with optional frameless source
+ * emblem and inline chevron `›` cue (48dp minimum touch height when tappable).
+ */
 @Composable
 fun WbShelfHeader(
     title: String,
@@ -150,97 +204,73 @@ fun WbShelfHeader(
     onViewAll: (() -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.wb
-    val actionShape = RoundedCornerShape(10.dp)
+    val interaction = remember { MutableInteractionSource() }
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 36.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (leadingContent != null) {
             leadingContent()
-        } else {
-            Box(
-                modifier = Modifier
-                    .width(3.5.dp)
-                    .height(18.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(tokens.colors.accent),
-            )
         }
 
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 18.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.2).sp,
-                color = tokens.colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-
-            badge?.takeIf { it.isNotBlank() }?.let { tag ->
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(tokens.colors.surfaceCard)
-                        .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = tag,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = tokens.colors.textMuted,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
+            ),
+            color = tokens.colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
 
         if (onViewAll != null) {
-            Row(
+            Box(
                 modifier = Modifier
-                    .clip(actionShape)
-                    .background(tokens.colors.surfaceCard)
-                    .border(1.dp, tokens.colors.borderSubtle, actionShape)
-                    .combinedClickable(onClick = onViewAll)
-                    .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    .defaultMinSize(minHeight = 40.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = LocalIndication.current,
+                        onClick = onViewAll,
+                    )
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                contentAlignment = Alignment.CenterEnd,
             ) {
                 Text(
-                    text = stringResource(R.string.action_view_all),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = tokens.colors.accent,
+                    text = stringResource(R.string.home_see_all),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Normal,
+                    ),
+                    color = tokens.colors.textSecondary,
                     maxLines = 1,
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = tokens.colors.accent,
-                    modifier = Modifier.size(16.dp),
                 )
             }
         } else {
-            // Keeps row header height consistent across sections with and without View all.
-            Box(modifier = Modifier.height(28.dp).alpha(0f))
+            badge?.takeIf { it.isNotBlank() }?.let { tag ->
+                Text(
+                    text = tag,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = tokens.colors.textMuted,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
 
 /**
- * A poster card (`NuvioPosterCard`).
- *
- * Column of bordered artwork + title + optional subtitle, with watched tick,
- * optional TMDB rating tag, and progress strip.
+ * Cinevia editorial poster card: borderless rounded artwork with a rich dark bottom scrim,
+ * Playfair Display serif title overlaid inside the card, and a quiet single-line caption below.
  */
 @Composable
 fun WbPosterCard(
@@ -253,77 +283,55 @@ fun WbPosterCard(
     watched: Boolean = false,
     progress: Float = 0f,
     showLabels: Boolean = true,
-    /** Secondary line: usually the source name, or resume position. */
+    /** Optional shared element key base for poster-to-detail hero morph. */
+    sharedElementKey: String? = null,
+    /** Secondary caption below the poster: genre, year, or source name. */
     subtitle: String? = null,
 ) {
-    // Shared with adaptiveFocus so the focus state and the indicator cannot disagree.
     val interaction = remember { MutableInteractionSource() }
-
-    // Applied to the explicit width only. A card in a grid passes width = null and
-    // fills its cell, so scaling it here as well would fight the grid's own sizing.
     val posterScale = LocalPosterScale.current
     val scaledWidth = width?.let { it * posterScale }
-
     val tokens = MaterialTheme.wb
     val cardShape = RoundedCornerShape(PosterMetrics.CornerRadius)
+    val caption = subtitle?.takeIf { it.isNotBlank() }
+        ?: card.genres.firstOrNull()?.takeIf { it.isNotBlank() }
+        ?: card.sourceName.takeIf { it.isNotBlank() }
 
     Column(
-        // A null width means "fill whatever the parent gives us", which is what
-        // the search/library grids need.
         modifier = if (scaledWidth != null) modifier.width(scaledWidth) else modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(aspectRatio)
-                .adaptiveFocus(interaction, cardShape)
-                .clip(cardShape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle.copy(alpha = 0.72f), cardShape)
-                .combinedClickable(
-                    interactionSource = interaction,
-                    indication = LocalIndication.current,
-                    onClick = onClick,
-                    onLongClick = onLongClick,
-                ),
-        ) {
+        val artworkModifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(aspectRatio)
+            .adaptiveFocus(interaction, cardShape)
+            .cinemaPressScale(interaction)
+            .then(
+                if (sharedElementKey != null) {
+                    Modifier.cinemaSharedElement(sharedElementKey, clipShape = cardShape)
+                } else {
+                    Modifier
+                },
+            )
+            .clip(cardShape)
+            .background(tokens.colors.surfaceContainerLow)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+
+        Box(modifier = artworkModifier) {
             WbAsyncImage(
                 url = card.displayPoster,
                 contentDescription = card.title,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
                 contentScale = ContentScale.Crop,
                 fallbackLabel = card.title,
             )
-
-            card.ratingPercent?.let { percent ->
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Star,
-                        contentDescription = null,
-                        tint = tokens.colors.warning,
-                        modifier = Modifier.size(11.dp),
-                    )
-                    Text(
-                        text = "$percent%",
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                    )
-                }
-            }
 
             WbWatchedBadge(
                 visible = watched,
@@ -335,10 +343,11 @@ fun WbPosterCard(
             if (progress > 0.01f && progress < 0.99f) {
                 WbProgressBar(
                     progress = progress,
+                    height = 3.dp,
+                    flush = true,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                        .fillMaxWidth(),
                 )
             }
         }
@@ -346,15 +355,286 @@ fun WbPosterCard(
         if (showLabels) {
             Text(
                 text = card.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.wbType.editorialCardTitle,
+                color = tokens.colors.textPrimary,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .height(16.dp)
+                    .padding(horizontal = 2.dp),
+            ) {
+                if (card.rating > 0.0) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = tokens.colors.warning,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = String.format(java.util.Locale.US, "%.1f", card.rating),
+                        style = MaterialTheme.wbType.tabularSm.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = tokens.colors.warning,
+                        maxLines = 1,
+                    )
+                }
+                if (caption != null) {
+                    Text(
+                        text = caption,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
+                        ),
+                        color = tokens.colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Netflix-style Top 10 Ranked Poster card: monumental outlined rank numeral nestled beside
+ * and slightly tucked under the left edge of the borderless `2:3` poster.
+ */
+@Composable
+fun WbRankedPosterCard(
+    rank: Int,
+    card: AnimeCard,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    posterWidth: Dp = 122.dp,
+    sharedElementKey: String? = null,
+) {
+    val tokens = MaterialTheme.wb
+    val posterScale = LocalPosterScale.current
+    val scaledWidth = posterWidth * posterScale
+    val posterHeight = scaledWidth / PosterMetrics.PORTRAIT_ASPECT
+    val rankSlotWidth = if (rank >= 10) 54.dp * posterScale else 40.dp * posterScale
+    val totalWidth = scaledWidth + rankSlotWidth - 14.dp
+    val interaction = remember { MutableInteractionSource() }
+    val cardShape = RoundedCornerShape(PosterMetrics.CornerRadius)
+    val fontSize = (78f * posterScale).sp
+
+    Column(
+        modifier = modifier.width(totalWidth),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(posterHeight),
+        ) {
+            // Monumental outlined + dark-filled numeral anchored at bottom-start
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(bottom = 2.dp),
+            ) {
+                val numeralStyle = TextStyle(
+                    fontFamily = DisplayFont,
+                    fontSize = fontSize,
+                    lineHeight = fontSize,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-4).sp,
+                )
+                // Crisp outer stroke
+                Text(
+                    text = rank.toString(),
+                    style = numeralStyle.copy(
+                        drawStyle = Stroke(width = 5f, join = StrokeJoin.Round),
+                    ),
+                    color = tokens.colors.borderStrong,
+                    maxLines = 1,
+                )
+                // Deep obsidian interior
+                Text(
+                    text = rank.toString(),
+                    style = numeralStyle,
+                    color = tokens.colors.background,
+                    maxLines = 1,
+                )
+            }
+
+            // Borderless poster slightly overlapping the numeral's right edge
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .width(scaledWidth)
+                    .height(posterHeight)
+                    .adaptiveFocus(interaction, cardShape)
+                    .cinemaPressScale(interaction)
+                    .shadow(
+                        elevation = 12.dp,
+                        shape = cardShape,
+                        ambientColor = Color.Black.copy(alpha = 0.8f),
+                        spotColor = Color.Black.copy(alpha = 0.9f),
+                    )
+                    .then(
+                        if (sharedElementKey != null) {
+                            Modifier.cinemaSharedElement(sharedElementKey, clipShape = cardShape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clip(cardShape)
+                    .background(tokens.colors.surfaceContainerLow)
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = LocalIndication.current,
+                        onClick = onClick,
+                    ),
+            ) {
+                WbAsyncImage(
+                    url = card.displayPoster,
+                    contentDescription = card.title,
+                    contentScale = ContentScale.Crop,
+                    fallbackLabel = card.title,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvParallaxContent(interaction),
+                )
+            }
+        }
+
+        Text(
+            text = card.title,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = tokens.colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.End)
+                .width(scaledWidth),
+        )
+    }
+}
+
+/**
+ * Apple TV / Netflix 16:9 widescreen Continue Watching card: borderless artwork, subtle bottom
+ * vignette, circular frosted glass Play icon, flush bottom progress track, and clean two-line caption.
+ */
+@Composable
+fun WbContinueCard(
+    entry: WatchHistoryEntry,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    width: Dp = 232.dp,
+    backdropUrl: String? = null,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = remember { MutableInteractionSource() }
+    val posterScale = LocalPosterScale.current
+    val scaledWidth = width * posterScale
+    val cardHeight = scaledWidth / PosterMetrics.LANDSCAPE_ASPECT
+    val cardShape = RoundedCornerShape(WbTokens.Radius.landscapeCard)
+    val percent = (entry.progress * 100f).toInt().coerceIn(1, 99)
+
+    Column(
+        modifier = modifier.width(scaledWidth),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(cardHeight)
+                .adaptiveFocus(interaction, cardShape)
+                .cinemaPressScale(interaction)
+                .shadow(
+                    elevation = 8.dp,
+                    shape = cardShape,
+                    ambientColor = Color.Black.copy(alpha = 0.65f),
+                    spotColor = Color.Black.copy(alpha = 0.75f),
+                )
+                .clip(cardShape)
+                .background(tokens.colors.surfaceContainerLow)
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                ),
+        ) {
+            WbAsyncImage(
+                url = backdropUrl ?: entry.posterUrl,
+                contentDescription = entry.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
+                fallbackLabel = entry.title,
+            )
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(cardHeight * 0.56f)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                        ),
+                    ),
+            )
+
+            // Circular dark translucent Play control centered on the 16:9 still
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            WbProgressBar(
+                progress = entry.progress,
+                height = 3.dp,
+                flush = true,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
                 color = tokens.colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            subtitle?.takeIf { it.isNotBlank() }?.let { line ->
+            val meta = listOfNotNull(
+                entry.episodeLabel.takeIf { it.isNotBlank() },
+                "$percent%",
+            ).joinToString(" · ")
+            if (meta.isNotBlank()) {
                 Text(
-                    text = line,
+                    text = meta,
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.colors.textMuted,
                     maxLines = 1,
@@ -365,20 +645,80 @@ fun WbPosterCard(
     }
 }
 
-/** Watched tick: 20dp soft-rounded accent square with 12dp check. */
+/**
+ * Disney+ Brand-Hub style source selector card with subtle radial specular glow.
+ */
+@Composable
+fun WbSourceHubTile(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leading: @Composable (Color) -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
+    val contentTint = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .cinemaPressScale(interaction, pressedScale = 0.96f)
+            .clip(shape)
+            .background(if (selected) tokens.colors.accent else Color.Transparent)
+            .then(
+                if (!selected) {
+                    Modifier.border(
+                        width = 1.dp,
+                        color = tokens.colors.borderDefault,
+                        shape = shape,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            leading(contentTint)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = contentTint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Watched tick: circular crisp accent badge with white checkmark. */
 @Composable
 fun WbWatchedBadge(visible: Boolean, modifier: Modifier = Modifier) {
     val tokens = MaterialTheme.wb
+    val reduceMotion = LocalReduceMotion.current
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn(WbMotion.orSnap(reduceMotion, WbMotion.fastEffects())),
+        exit = fadeOut(WbMotion.orSnap(reduceMotion, WbMotion.fastEffects())),
         modifier = modifier,
     ) {
         Box(
             modifier = Modifier
-                .size(WbTokens.Icon.md)
-                .clip(RoundedCornerShape(7.dp))
+                .size(20.dp)
+                .clip(CircleShape)
                 .background(tokens.colors.accent),
             contentAlignment = Alignment.Center,
         ) {
@@ -392,33 +732,34 @@ fun WbWatchedBadge(visible: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** Small soft-rounded tag used for "SOON" / quality corners. */
+/** Small pill corner tag used for "SOON" / quality indicators. */
 @Composable
 fun WbCornerBadge(text: String, modifier: Modifier = Modifier) {
     val tokens = MaterialTheme.wb
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(999.dp))
             .background(tokens.colors.accent),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
             color = tokens.colors.onAccent,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
 }
 
-/** 4dp soft-rounded progress strip; track white@28%, fill accent. */
+/** Sleek playback progress strip; flush rectangular edge when inside artwork, rounded pill otherwise. */
 @Composable
 fun WbProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
-    height: Dp = 4.dp,
+    height: Dp = 3.5.dp,
+    flush: Boolean = false,
 ) {
     val tokens = MaterialTheme.wb
-    val barShape = RoundedCornerShape(3.dp)
+    val barShape = if (flush) RoundedCornerShape(0.dp) else RoundedCornerShape(999.dp)
     Box(
         modifier = modifier
             .height(height)
@@ -436,18 +777,28 @@ fun WbProgressBar(
 }
 
 /**
- * Shimmer placeholder brush (`HomeSkeletonLoading.kt:40-61`):
- * linear gradient [surface, surface@50%, surface] swept 0 -> 1000px over 1200ms.
+ * Smooth cinema skeleton shimmer brush that respects [LocalReduceMotion].
  */
 @Composable
 fun rememberShimmerBrush(): Brush {
     val tokens = MaterialTheme.wb
+    val reduceMotion = LocalReduceMotion.current
+
+    if (reduceMotion) {
+        return Brush.linearGradient(
+            colors = listOf(
+                tokens.colors.surfaceContainerLow,
+                tokens.colors.surfaceContainerLow,
+            ),
+        )
+    }
+
     val transition = rememberInfiniteTransition(label = "shimmer")
     val offset by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1000f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            animation = tween(durationMillis = 1350, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "shimmerOffset",
@@ -455,12 +806,12 @@ fun rememberShimmerBrush(): Brush {
 
     return Brush.linearGradient(
         colors = listOf(
-            tokens.colors.surface,
-            tokens.colors.surface.copy(alpha = 0.5f),
-            tokens.colors.surface,
+            tokens.colors.surfaceContainerLow,
+            tokens.colors.surfaceContainerHigh,
+            tokens.colors.surfaceContainerLow,
         ),
-        start = androidx.compose.ui.geometry.Offset(offset - 500f, 0f),
-        end = androidx.compose.ui.geometry.Offset(offset, 0f),
+        start = Offset(offset - 500f, 0f),
+        end = Offset(offset, 260f),
     )
 }
 
@@ -468,7 +819,7 @@ fun rememberShimmerBrush(): Brush {
 @Composable
 fun WbSkeletonBlock(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 8.dp,
+    cornerRadius: Dp = PosterMetrics.CornerRadius,
 ) {
     Box(
         modifier = modifier
@@ -477,7 +828,7 @@ fun WbSkeletonBlock(
     )
 }
 
-/** Placeholder rail: 140x18 title block then four poster blocks. */
+/** Placeholder cinema rail: editorial header block then four borderless poster blocks. */
 @Composable
 fun WbSkeletonRow(
     modifier: Modifier = Modifier,
@@ -490,7 +841,7 @@ fun WbSkeletonRow(
         WbSkeletonBlock(
             modifier = Modifier
                 .padding(horizontal = horizontalPadding)
-                .width(140.dp)
+                .width(156.dp)
                 .height(18.dp),
             cornerRadius = 6.dp,
         )

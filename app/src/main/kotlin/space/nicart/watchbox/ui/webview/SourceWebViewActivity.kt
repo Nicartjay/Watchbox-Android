@@ -1,5 +1,8 @@
 package space.nicart.watchbox.ui.webview
 
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -619,11 +622,10 @@ private fun WebViewAddressBar(
 
     Row(
         modifier = modifier
-            .height(38.dp)
-            .clip(RoundedCornerShape(19.dp))
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(19.dp))
-            .padding(horizontal = 12.dp),
+            .height(40.dp)
+            .clip(RoundedCornerShape(WbTokens.Radius.glassCapsule))
+            .background(tokens.colors.surfaceContainerHigh)
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -652,26 +654,24 @@ private fun WebViewActionButton(
     primary: Boolean = false,
 ) {
     val tokens = MaterialTheme.wb
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
     val interaction = rememberFocusInteraction()
-    val fill = if (primary) tokens.colors.accent else tokens.colors.surfaceCard
-    val contentColor = if (primary) tokens.colors.onAccent else tokens.colors.textPrimary
+    val fill = if (primary) tokens.colors.heroPrimaryCta else tokens.colors.surfaceContainerHigh
+    val contentColor = if (primary) tokens.colors.heroOnPrimaryCta else tokens.colors.textPrimary
 
     Row(
         modifier = modifier
-            .height(38.dp)
+            .height(40.dp)
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
             .background(fill)
-            .then(
-                if (primary) Modifier else Modifier.border(1.dp, tokens.colors.borderDefault, shape),
-            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {

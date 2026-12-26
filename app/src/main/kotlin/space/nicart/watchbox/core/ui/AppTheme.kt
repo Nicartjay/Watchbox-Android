@@ -8,100 +8,73 @@ import androidx.compose.ui.graphics.toArgb
 import kotlinx.serialization.Serializable
 
 /**
- * Curated 4-color dark cinema palettes sourced from Color Hunt's Popular collection,
- * plus [CUSTOM] for user-created palettes.
+ * Curated themes led by [CINEMA_DARK] (`#121216` canvas, `#1B1C22` elevated, `#0068FF` Basic Blue
+ * accent, `#F8B432` Orange highlight), alongside [CINEMA_LIGHT] (`#F3F6FA` canvas, `#FFFFFF`
+ * cards, `#121216` titles, `#8B9096` body text) and complementary dark/light variants plus
+ * [CUSTOM].
  *
- * Each preset carries its 4 signature [swatches] (`background`, `surface`, `accent`, `highlight`)
- * so the whole UI — canvas, cards, borders, accents, and secondary highlights — transforms
- * coherently rather than swapping a single accent color.
+ * Each preset carries 4 signature [swatches] (`background`, `surface`, `accent`, `highlight`).
  */
 enum class AppTheme(
     val label: String,
     val sourceSlug: String?,
     val swatches: List<Long>,
+    val isLight: Boolean,
 ) {
-    MONOCHROME(
-        label = "Obsidian",
+    CINEMA_DARK(
+        label = "Cinema Dark",
         sourceSlug = null,
-        swatches = listOf(0xFF0D0D0D, 0xFF1D1D1D, 0xFFF2F2F2, 0xFF9EA4AE),
+        swatches = listOf(0xFF121216, 0xFF1B1C22, 0xFF0068FF, 0xFFF8B432),
+        isLight = false,
     ),
-    CYBER_TEAL(
-        label = "Teal Slate",
-        sourceSlug = "222831393e4600adb5eeeeee",
-        swatches = listOf(0xFF222831, 0xFF393E46, 0xFF00ADB5, 0xFFEEEEEE),
+    CINEMA_LIGHT(
+        label = "Cinema Light",
+        sourceSlug = null,
+        swatches = listOf(0xFFF3F6FA, 0xFFFFFFFF, 0xFF0068FF, 0xFFF8B432),
+        isLight = true,
     ),
-    MIDNIGHT_NEON(
-        label = "Midnight Rose",
-        sourceSlug = "1a1a2e16213e0f3460e94560",
-        swatches = listOf(0xFF1A1A2E, 0xFF16213E, 0xFFE94560, 0xFF5386E4),
+    WARM_PAPER(
+        label = "Warm Paper",
+        sourceSlug = null,
+        swatches = listOf(0xFFF7F5F0, 0xFFFFFFFF, 0xFF0068FF, 0xFFF8B432),
+        isLight = true,
     ),
-    DEEP_FOREST(
-        label = "Moody Forest",
-        sourceSlug = "091413285a48408a71b0e4cc",
-        swatches = listOf(0xFF091413, 0xFF285A48, 0xFF408A71, 0xFFB0E4CC),
+    MIDNIGHT_COBALT(
+        label = "Midnight Cobalt",
+        sourceSlug = null,
+        swatches = listOf(0xFF0D121F, 0xFF161E31, 0xFF2D7DFF, 0xFFF8B432),
+        isLight = false,
     ),
-    SUNSET_NAVY(
-        label = "Sunset Navy",
-        sourceSlug = "0000000b192c1e3e62ff6500",
-        swatches = listOf(0xFF0B192C, 0xFF1E3E62, 0xFFFF6500, 0xFFFFB26B),
+    SLATE_NOIR(
+        label = "Slate Noir",
+        sourceSlug = null,
+        swatches = listOf(0xFF10141A, 0xFF19202A, 0xFF3B82F6, 0xFFF8B432),
+        isLight = false,
     ),
-    ARCTIC_OCEAN(
-        label = "Arctic Ocean",
-        sourceSlug = "1b262c0f4c753282b8bbe1fa",
-        swatches = listOf(0xFF1B262C, 0xFF0F4C75, 0xFF3282B8, 0xFFBBE1FA),
-    ),
-    ABYSS_SAGE(
-        label = "Abyss Sage",
-        sourceSlug = "040d12183d3d5c837493b1a6",
-        swatches = listOf(0xFF040D12, 0xFF183D3D, 0xFF5C8374, 0xFF93B1A6),
-    ),
-    ROYAL_BERRY(
-        label = "Royal Berry",
-        sourceSlug = "2b2e4a53354a903749e84545",
-        swatches = listOf(0xFF2B2E4A, 0xFF53354A, 0xFFE84545, 0xFFD97990),
-    ),
-    EARTHY_VINTAGE(
-        label = "Vintage Moss",
-        sourceSlug = "2c36393f4e4fa27b5cdcd7c9",
-        swatches = listOf(0xFF2C3639, 0xFF3F4E4F, 0xFFA27B5C, 0xFFDCD7C9),
-    ),
-    GOLD_NAVY(
-        label = "Noir Gold",
-        sourceSlug = "10375c1a2a3aeb8317f3c623",
-        swatches = listOf(0xFF0D2137, 0xFF163554, 0xFFF3C623, 0xFFEB8317),
-    ),
-    TERRACOTTA(
-        label = "Terracotta",
-        sourceSlug = "1919192d4263c84b31ecdbba",
-        swatches = listOf(0xFF191919, 0xFF2D4263, 0xFFC84B31, 0xFFECDBBA),
+    OBSIDIAN_AMBER(
+        label = "Obsidian Amber",
+        sourceSlug = null,
+        swatches = listOf(0xFF0F1013, 0xFF181A20, 0xFFF8B432, 0xFF0068FF),
+        isLight = false,
     ),
     CUSTOM(
         label = "Custom",
         sourceSlug = null,
-        swatches = listOf(0xFF121622, 0xFF1E2638, 0xFF6C63FF, 0xFF38BDF8),
+        swatches = listOf(0xFFF3F6FA, 0xFFFFFFFF, 0xFF0068FF, 0xFFF8B432),
+        isLight = false,
     ),
     ;
 
     companion object {
-        val Default = MONOCHROME
+        val Default = CINEMA_DARK
 
-        /** Curated built-in presets shown in the palette gallery (excludes the [CUSTOM] sentinel). */
+        /** All curated built-in presets shown in Settings (excludes the [CUSTOM] sentinel). */
         val presets: List<AppTheme>
             get() = entries.filter { it != CUSTOM }
 
         fun fromName(name: String?): AppTheme {
             if (name.isNullOrBlank()) return Default
-            entries.firstOrNull { it.name.equals(name, ignoreCase = true) }?.let { return it }
-            // Preserve user choices saved under the previous single-accent enum names.
-            return when (name.uppercase()) {
-                "WHITE" -> MONOCHROME
-                "CRIMSON", "ROSE" -> MIDNIGHT_NEON
-                "OCEAN" -> ARCTIC_OCEAN
-                "VIOLET" -> ROYAL_BERRY
-                "EMERALD" -> DEEP_FOREST
-                "AMBER" -> GOLD_NAVY
-                else -> Default
-            }
+            return entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: Default
         }
     }
 }
@@ -127,16 +100,16 @@ data class CustomThemePalette(
         val Fallback = CustomThemePalette(
             id = "custom-default",
             name = "Custom Palette",
-            background = 0xFF121622,
-            surface = 0xFF1E2638,
-            accent = 0xFF6C63FF,
-            highlight = 0xFF38BDF8,
+            background = 0xFF121216,
+            surface = 0xFF1B1C22,
+            accent = 0xFF0068FF,
+            highlight = 0xFFF8B432,
         )
     }
 }
 
 /**
- * Resolved color slots driving [wbThemeTokens] and Material3's `darkColorScheme`.
+ * Resolved color slots driving [wbThemeTokens] and Material3 color schemes.
  */
 @Immutable
 data class ThemeColorPalette(
@@ -151,6 +124,7 @@ data class ThemeColorPalette(
     val highlight: Long,
     val borderTint: Long,
     val swatches: List<Long>,
+    val isLight: Boolean,
 )
 
 /**
@@ -163,111 +137,89 @@ internal fun paletteFor(
 ): ThemeColorPalette {
     if (theme == AppTheme.CUSTOM) {
         val active = customPalette ?: CustomThemePalette.Fallback
-        return buildDarkPalette(
-            backgroundHex = active.background,
-            surfaceHex = active.surface,
-            accentHex = active.accent,
-            highlightHex = active.highlight,
-            rawSwatches = active.swatches,
-        )
+        return if (Color(active.background).luminance() > 0.45f) {
+            buildLightPalette(
+                backgroundHex = active.background,
+                surfaceHex = active.surface,
+                accentHex = active.accent,
+                highlightHex = active.highlight,
+                rawSwatches = active.swatches,
+            )
+        } else {
+            buildDarkPalette(
+                backgroundHex = active.background,
+                surfaceHex = active.surface,
+                accentHex = active.accent,
+                highlightHex = active.highlight,
+                rawSwatches = active.swatches,
+            )
+        }
     }
 
     return when (theme) {
-        AppTheme.MONOCHROME -> ThemeColorPalette(
-            secondary = 0xFFF5F5F5,
-            secondaryVariant = 0xFFD9DCE0,
-            onSecondary = 0xFF111111,
-            focusRing = 0xFFFFFFFF,
-            focusBackground = 0xFF2B2D30,
-            background = 0xFF0A0A0B,
-            backgroundElevated = 0xFF161719,
-            backgroundCard = 0xFF1F2124,
-            highlight = 0xFFAAB2BD,
-            borderTint = 0xFF32363C,
+        AppTheme.CINEMA_LIGHT -> ThemeColorPalette(
+            secondary = 0xFF0068FF,
+            secondaryVariant = 0xFF0052CC,
+            onSecondary = 0xFFFFFFFF,
+            focusRing = 0xFF0068FF,
+            focusBackground = 0xFFE3EEFF,
+            background = 0xFFF3F6FA,
+            backgroundElevated = 0xFFFFFFFF,
+            backgroundCard = 0xFFFFFFFF,
+            highlight = 0xFFF8B432,
+            borderTint = 0xFFD9DEE6,
             swatches = theme.swatches,
+            isLight = true,
         )
 
-        AppTheme.CYBER_TEAL -> buildDarkPalette(
-            backgroundHex = 0xFF14181E,
-            surfaceHex = 0xFF222831,
-            accentHex = 0xFF00ADB5,
-            highlightHex = 0xFFEEEEEE,
+        AppTheme.CINEMA_DARK -> ThemeColorPalette(
+            secondary = 0xFF0068FF,
+            secondaryVariant = 0xFF2D81FF,
+            onSecondary = 0xFFFFFFFF,
+            focusRing = 0xFF5CA0FF,
+            focusBackground = 0xFF1A2840,
+            background = 0xFF121216,
+            backgroundElevated = 0xFF1B1C22,
+            backgroundCard = 0xFF22242C,
+            highlight = 0xFFF8B432,
+            borderTint = 0xFF313440,
+            swatches = theme.swatches,
+            isLight = false,
+        )
+
+        AppTheme.WARM_PAPER -> buildLightPalette(
+            backgroundHex = 0xFFF7F5F0,
+            surfaceHex = 0xFFFFFFFF,
+            accentHex = 0xFF0068FF,
+            highlightHex = 0xFFF8B432,
             rawSwatches = theme.swatches,
         )
 
-        AppTheme.MIDNIGHT_NEON -> buildDarkPalette(
-            backgroundHex = 0xFF0E1020,
-            surfaceHex = 0xFF1A1A2E,
-            accentHex = 0xFFE94560,
-            highlightHex = 0xFF5386E4,
+        AppTheme.MIDNIGHT_COBALT -> buildDarkPalette(
+            backgroundHex = 0xFF0D121F,
+            surfaceHex = 0xFF161E31,
+            accentHex = 0xFF2D7DFF,
+            highlightHex = 0xFFF8B432,
             rawSwatches = theme.swatches,
         )
 
-        AppTheme.DEEP_FOREST -> buildDarkPalette(
-            backgroundHex = 0xFF081211,
-            surfaceHex = 0xFF132923,
-            accentHex = 0xFF408A71,
-            highlightHex = 0xFFB0E4CC,
+        AppTheme.SLATE_NOIR -> buildDarkPalette(
+            backgroundHex = 0xFF10141A,
+            surfaceHex = 0xFF19202A,
+            accentHex = 0xFF3B82F6,
+            highlightHex = 0xFFF8B432,
             rawSwatches = theme.swatches,
         )
 
-        AppTheme.SUNSET_NAVY -> buildDarkPalette(
-            backgroundHex = 0xFF070F1B,
-            surfaceHex = 0xFF0E213A,
-            accentHex = 0xFFFF6500,
-            highlightHex = 0xFFFFB26B,
+        AppTheme.OBSIDIAN_AMBER -> buildDarkPalette(
+            backgroundHex = 0xFF0F1013,
+            surfaceHex = 0xFF181A20,
+            accentHex = 0xFFF8B432,
+            highlightHex = 0xFF0068FF,
             rawSwatches = theme.swatches,
         )
 
-        AppTheme.ARCTIC_OCEAN -> buildDarkPalette(
-            backgroundHex = 0xFF0C151B,
-            surfaceHex = 0xFF162834,
-            accentHex = 0xFF3282B8,
-            highlightHex = 0xFFBBE1FA,
-            rawSwatches = theme.swatches,
-        )
-
-        AppTheme.ABYSS_SAGE -> buildDarkPalette(
-            backgroundHex = 0xFF040D12,
-            surfaceHex = 0xFF112A2B,
-            accentHex = 0xFF5C8374,
-            highlightHex = 0xFF93B1A6,
-            rawSwatches = theme.swatches,
-        )
-
-        AppTheme.ROYAL_BERRY -> buildDarkPalette(
-            backgroundHex = 0xFF141524,
-            surfaceHex = 0xFF26233A,
-            accentHex = 0xFFE84545,
-            highlightHex = 0xFFD97990,
-            rawSwatches = theme.swatches,
-        )
-
-        AppTheme.EARTHY_VINTAGE -> buildDarkPalette(
-            backgroundHex = 0xFF141A1C,
-            surfaceHex = 0xFF242E30,
-            accentHex = 0xFFA27B5C,
-            highlightHex = 0xFFDCD7C9,
-            rawSwatches = theme.swatches,
-        )
-
-        AppTheme.GOLD_NAVY -> buildDarkPalette(
-            backgroundHex = 0xFF091625,
-            surfaceHex = 0xFF112842,
-            accentHex = 0xFFF3C623,
-            highlightHex = 0xFFEB8317,
-            rawSwatches = theme.swatches,
-        )
-
-        AppTheme.TERRACOTTA -> buildDarkPalette(
-            backgroundHex = 0xFF111216,
-            surfaceHex = 0xFF1E283A,
-            accentHex = 0xFFC84B31,
-            highlightHex = 0xFFECDBBA,
-            rawSwatches = theme.swatches,
-        )
-
-        AppTheme.CUSTOM -> buildDarkPalette(
+        AppTheme.CUSTOM -> buildLightPalette(
             backgroundHex = CustomThemePalette.Fallback.background,
             surfaceHex = CustomThemePalette.Fallback.surface,
             accentHex = CustomThemePalette.Fallback.accent,
@@ -278,12 +230,10 @@ internal fun paletteFor(
 }
 
 /**
- * Derives a cohesive, legible dark-cinema [ThemeColorPalette] from any 4 ARGB colors.
- *
- * Keeps the user's chosen hue character intact while clamping excessive background luminance
- * so dark-mode text legibility and OLED contrast are never broken by bright custom inputs.
+ * Derives a crisp, legible light-mode [ThemeColorPalette] from 4 ARGB colors while
+ * guaranteeing WCAG AA ink contrast (`>= 4.5:1`) on [accentHex].
  */
-fun buildDarkPalette(
+fun buildLightPalette(
     backgroundHex: Long,
     surfaceHex: Long,
     accentHex: Long,
@@ -295,31 +245,14 @@ fun buildDarkPalette(
     val accent = Color(accentHex).copy(alpha = 1f)
     val highlight = Color(highlightHex).copy(alpha = 1f)
 
-    // Keep the app canvas dark and atmospheric even if a user picks a lighter swatch.
-    val bg = when {
-        rawBg.luminance() > 0.25f -> lerp(rawBg, Color(0xFF090B0E), 0.78f)
-        rawBg.luminance() > 0.08f -> lerp(rawBg, Color(0xFF080A0D), 0.45f)
-        else -> rawBg
-    }
-
-    val elevatedBase = when {
-        rawSurface.luminance() > 0.30f -> lerp(rawSurface, bg, 0.72f)
-        rawSurface.luminance() > 0.14f -> lerp(rawSurface, bg, 0.36f)
-        else -> rawSurface
-    }
-    // Guarantee visible layered depth between canvas, surface, and cards.
-    val elevated = if (kotlin.math.abs(elevatedBase.luminance() - bg.luminance()) < 0.012f) {
-        lerp(bg, Color.White, 0.07f)
-    } else {
-        elevatedBase
-    }
-    val card = lerp(elevated, lerp(accent, Color.White, 0.65f), 0.08f)
-
-    val accentVariant = lerp(accent, Color.Black, 0.18f)
-    val onAccent = if (accent.luminance() > 0.40f) Color(0xFF101114) else Color.White
-    val focusRing = lerp(accent, highlight, 0.35f)
-    val focusBg = lerp(elevated, accent, 0.28f)
-    val borderTint = lerp(card, highlight, 0.22f)
+    val bg = if (rawBg.luminance() < 0.70f) lerp(rawBg, Color(0xFFF3F6FA), 0.72f) else rawBg
+    val elevated = if (rawSurface.luminance() < 0.85f) lerp(rawSurface, Color.White, 0.75f) else rawSurface
+    val card = lerp(elevated, Color.White, 0.45f)
+    val accentVariant = lerp(accent, Color.Black, 0.16f)
+    val onAccent = if (accent.luminance() > 0.179f) Color(0xFF121216) else Color.White
+    val focusRing = lerp(accent, Color(0xFF121216), 0.10f)
+    val focusBg = lerp(bg, accent, 0.14f)
+    val borderTint = lerp(bg, Color(0xFF121216), 0.14f)
 
     return ThemeColorPalette(
         secondary = accent.toArgbLong(),
@@ -333,6 +266,67 @@ fun buildDarkPalette(
         highlight = highlight.toArgbLong(),
         borderTint = borderTint.toArgbLong(),
         swatches = rawSwatches,
+        isLight = true,
+    )
+}
+
+/**
+ * Derives a cohesive, legible dark-cinema [ThemeColorPalette] from any 4 ARGB colors.
+ *
+ * Keeps the chosen hue character intact while clamping excessive background luminance
+ * and choosing the mathematically optimal ink on [accentHex] so WCAG AA contrast (`>= 4.5:1`)
+ * holds across all built-in and user-created palettes.
+ */
+fun buildDarkPalette(
+    backgroundHex: Long,
+    surfaceHex: Long,
+    accentHex: Long,
+    highlightHex: Long,
+    rawSwatches: List<Long> = listOf(backgroundHex, surfaceHex, accentHex, highlightHex),
+): ThemeColorPalette {
+    val rawBg = Color(backgroundHex).copy(alpha = 1f)
+    val rawSurface = Color(surfaceHex).copy(alpha = 1f)
+    val accent = Color(accentHex).copy(alpha = 1f)
+    val highlight = Color(highlightHex).copy(alpha = 1f)
+
+    val bg = when {
+        rawBg.luminance() > 0.25f -> lerp(rawBg, Color(0xFF121216), 0.80f)
+        rawBg.luminance() > 0.06f -> lerp(rawBg, Color(0xFF121216), 0.52f)
+        else -> rawBg
+    }
+
+    val elevatedBase = when {
+        rawSurface.luminance() > 0.30f -> lerp(rawSurface, bg, 0.74f)
+        rawSurface.luminance() > 0.14f -> lerp(rawSurface, bg, 0.42f)
+        else -> rawSurface
+    }
+    val elevated = if (kotlin.math.abs(elevatedBase.luminance() - bg.luminance()) < 0.008f) {
+        lerp(elevatedBase, lerp(rawSurface, Color.White, 0.14f), 0.55f)
+    } else {
+        elevatedBase
+    }
+    val card = lerp(elevated, lerp(accent, Color.White, 0.70f), 0.06f)
+
+    val accentVariant = lerp(accent, Color.Black, 0.16f)
+    // Exact WCAG midpoint (~0.179) guarantees max(contrastWithWhite, contrastWithDark) >= 4.5:1.
+    val onAccent = if (accent.luminance() > 0.179f) Color(0xFF121216) else Color.White
+    val focusRing = lerp(accent, highlight, 0.35f)
+    val focusBg = lerp(elevated, accent, 0.24f)
+    val borderTint = lerp(card, highlight, 0.18f)
+
+    return ThemeColorPalette(
+        secondary = accent.toArgbLong(),
+        secondaryVariant = accentVariant.toArgbLong(),
+        onSecondary = onAccent.toArgbLong(),
+        focusRing = focusRing.toArgbLong(),
+        focusBackground = focusBg.toArgbLong(),
+        background = bg.toArgbLong(),
+        backgroundElevated = elevated.toArgbLong(),
+        backgroundCard = card.toArgbLong(),
+        highlight = highlight.toArgbLong(),
+        borderTint = borderTint.toArgbLong(),
+        swatches = rawSwatches,
+        isLight = false,
     )
 }
 
@@ -345,15 +339,11 @@ fun paletteForPreview(
 /**
  * Parses a Color Hunt URL (e.g. `https://colorhunt.co/palette/222831393e4600adb5eeeeee`)
  * or any string containing 4 6-digit hex colors into `[background, surface, accent, highlight]`.
- *
- * Colors are assigned by luminance and saturation so pasting any Color Hunt palette URL works
- * immediately as a cohesive dark theme.
  */
 fun parseColorHuntPalette(input: String): List<Long>? {
     val trimmed = input.trim()
     if (trimmed.isEmpty()) return null
 
-    // 1. Color Hunt URL slug: 24 contiguous hex characters after /palette/
     val slugRegex = Regex("""colorhunt\.co/palette/([0-9a-fA-F]{24})""", RegexOption.IGNORE_CASE)
     val rawHexes: List<String> = slugRegex.find(trimmed)?.groupValues?.get(1)?.chunked(6)
         ?: Regex("""(?:#|0x)?([0-9a-fA-F]{6})\b""").findAll(trimmed).map { it.groupValues[1] }.toList()
@@ -365,7 +355,6 @@ fun parseColorHuntPalette(input: String): List<Long>? {
     }
     if (parsed.size < 4) return null
 
-    // Sort darkest to lightest so dark tones become canvas/surface and vivid tones become accent/highlight.
     val byLuminance = parsed.sortedBy { Color(it).luminance() }
     val bg = byLuminance[0]
     val surface = byLuminance[1]

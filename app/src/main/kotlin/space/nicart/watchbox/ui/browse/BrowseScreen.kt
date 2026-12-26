@@ -1,5 +1,12 @@
 package space.nicart.watchbox.ui.browse
 
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.shape.CircleShape
+import space.nicart.watchbox.core.ui.WbTokens
+import space.nicart.watchbox.core.ui.cinemaPressScale
+import space.nicart.watchbox.core.ui.tvParallaxContent
+import space.nicart.watchbox.core.ui.wbType
+
 import android.graphics.drawable.Drawable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -75,6 +82,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.LocalFoldableState
@@ -110,8 +118,10 @@ fun SourceListScreen(
     onOpenSource: (SourceEntry) -> Unit,
     onOpenExtensions: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Extensions with a newer build available; shown as a badge. */
-    updateCount: Int = 0,
+    /** Retained for caller compatibility; extension update badges now appear on Home. */
+    @Suppress("UNUSED_PARAMETER") updateCount: Int = 0,
+    /** Set false when embedded inside another screen that already renders the Explore header. */
+    showHeader: Boolean = true,
 ) {
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val previews by viewModel.previews.collectAsStateWithLifecycle()
@@ -158,18 +168,20 @@ fun SourceListScreen(
         val sourceColumns = if (maxWidth >= 600.dp) 2 else 1
         val columnGap = if (sourceColumns == 2) foldable.hingeAwareGap(14.dp) else 14.dp
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(140.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0f to tokens.colors.accent.copy(alpha = 0.09f),
-                        0.6f to tokens.colors.accent.copy(alpha = 0.02f),
-                        1f to Color.Transparent,
+        if (showHeader) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to tokens.colors.accent.copy(alpha = 0.09f),
+                            0.6f to tokens.colors.accent.copy(alpha = 0.02f),
+                            1f to Color.Transparent,
+                        ),
                     ),
-                ),
-        )
+            )
+        }
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(sourceColumns),
@@ -177,12 +189,14 @@ fun SourceListScreen(
             contentPadding = PaddingValues(
                 start = padding,
                 end = padding,
+                top = if (showHeader) 0.dp else 8.dp,
                 bottom = 24.dp + NavOverlayPadding,
             ),
             horizontalArrangement = Arrangement.spacedBy(columnGap),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
+            if (showHeader) {
+                item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -308,12 +322,6 @@ fun SourceListScreen(
                     }
                 }
             }
-
-            item(key = "extensions-entry", span = { GridItemSpan(maxLineSpan) }) {
-                ExtensionsBannerCard(
-                    updateCount = updateCount,
-                    onClick = onOpenExtensions,
-                )
             }
 
             if (languages.size > 1) {
@@ -395,103 +403,6 @@ fun SourceListScreen(
 }
 
 @Composable
-private fun ExtensionsBannerCard(
-    updateCount: Int,
-    onClick: () -> Unit,
-) {
-    val tokens = MaterialTheme.wb
-    val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(16.dp)
-    val subtitle = when {
-        updateCount == 1 -> stringResource(R.string.browse_extensions_updates_one)
-        updateCount > 1 -> stringResource(R.string.browse_extensions_updates_many, updateCount)
-        else -> stringResource(R.string.browse_extensions_subtitle)
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .adaptiveFocus(interaction, shape, scale = false)
-            .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        tokens.colors.accent.copy(alpha = 0.16f),
-                        tokens.colors.surfaceCard,
-                    ),
-                ),
-            )
-            .border(1.dp, tokens.colors.accent.copy(alpha = 0.28f), shape)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onClick,
-            )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(tokens.colors.accent),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Extension,
-                contentDescription = null,
-                tint = tokens.colors.onAccent,
-                modifier = Modifier.size(22.dp),
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.title_extensions),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = tokens.colors.textPrimary,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = if (updateCount > 0) FontWeight.Medium else FontWeight.Normal,
-                color = if (updateCount > 0) tokens.colors.accent else tokens.colors.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        if (updateCount > 0) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(tokens.colors.danger)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            ) {
-                Text(
-                    text = if (updateCount > 99) "99+" else updateCount.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                )
-            }
-        }
-
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = tokens.colors.textMuted,
-            modifier = Modifier.size(20.dp),
-        )
-    }
-}
-
-@Composable
 private fun BrowseSectionHeader(
     title: String,
     count: Int,
@@ -505,21 +416,20 @@ private fun BrowseSectionHeader(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = title.uppercase(),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = tokens.colors.textMuted,
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = tokens.colors.textPrimary,
         )
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(8.dp))
-                .padding(horizontal = 8.dp, vertical = 1.dp),
+                .clip(RoundedCornerShape(WbTokens.Radius.glassCapsule))
+                .background(tokens.colors.surfaceContainerHigh)
+                .padding(horizontal = 9.dp, vertical = 2.dp),
         ) {
             Text(
                 text = "$count",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.wbType.tabularSm,
                 color = tokens.colors.textMuted,
             )
         }
@@ -527,8 +437,8 @@ private fun BrowseSectionHeader(
 }
 
 /**
- * Showcase source card: icon, name, upper-right language tag, and the first 6 posters
- * from that source's Popular list.
+ * Showcase source card: Disney+ Brand-Hub style borderless tonal gradient card with icon,
+ * name, upper-right language tag, and the first 6 posters from that source's Popular list.
  */
 @Composable
 private fun SourceTile(
@@ -538,15 +448,22 @@ private fun SourceTile(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.hubTile)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(tokens.colors.surfaceCard)
-            .border(1.dp, tokens.colors.borderSubtle, shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        tokens.colors.accent.copy(alpha = 0.08f),
+                        tokens.colors.surfaceContainerHigh,
+                    ),
+                ),
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -570,8 +487,7 @@ private fun SourceTile(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(tokens.colors.surface)
-                        .border(1.dp, tokens.colors.borderSubtle, RoundedCornerShape(12.dp)),
+                        .background(tokens.colors.surface),
                     contentAlignment = Alignment.Center,
                 ) {
                     ExtensionIconSlot(
@@ -623,13 +539,8 @@ private fun SourceTile(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 12.dp, end = 12.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(tokens.colors.accent.copy(alpha = 0.14f))
-                    .border(
-                        width = 1.dp,
-                        color = tokens.colors.accent.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(8.dp),
-                    )
+                    .clip(RoundedCornerShape(WbTokens.Radius.glassCapsule))
+                    .background(tokens.colors.accent.copy(alpha = 0.16f))
                     .padding(horizontal = 9.dp, vertical = 3.dp),
             ) {
                 Text(
@@ -649,7 +560,7 @@ internal fun SourcePreviewPosterStrip(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
-    val posterShape = RoundedCornerShape(9.dp)
+    val posterShape = RoundedCornerShape(WbTokens.Radius.poster)
 
     when (preview) {
         SourcePreviewState.Loading -> {
@@ -967,7 +878,7 @@ private fun BrowsePosterCard(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.poster)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -978,9 +889,9 @@ private fun BrowsePosterCard(
                 .fillMaxWidth()
                 .aspectRatio(PosterMetrics.PORTRAIT_ASPECT)
                 .adaptiveFocus(interaction, shape)
+                .cinemaPressScale(interaction)
                 .clip(shape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, shape)
+                .background(tokens.colors.surfaceContainerHigh)
                 .clickable(
                     interactionSource = interaction,
                     indication = LocalIndication.current,
@@ -992,44 +903,56 @@ private fun BrowsePosterCard(
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
                 fallbackLabel = card.title,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
 
-            if (card.rating > 0.0) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
+        }
+
+        val caption = card.year?.takeIf { it.isNotBlank() } ?: card.genres.firstOrNull()
+        Text(
+            text = card.title,
+            style = MaterialTheme.wbType.editorialCardTitle,
+            color = tokens.colors.textPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        if (card.rating > 0.0 || !caption.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = 2.dp),
+            ) {
+                if (card.rating > 0.0) {
                     Icon(
                         imageVector = Icons.Rounded.Star,
                         contentDescription = null,
-                        tint = tokens.colors.accent,
-                        modifier = Modifier.size(11.dp),
+                        tint = tokens.colors.warning,
+                        modifier = Modifier.size(12.dp),
                     )
                     Text(
                         text = String.format(java.util.Locale.US, "%.1f", card.rating),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        style = MaterialTheme.wbType.tabularSm.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = tokens.colors.warning,
+                        maxLines = 1,
+                    )
+                }
+                if (!caption.isNullOrBlank()) {
+                    Text(
+                        text = caption,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
-
-        Text(
-            text = card.title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = tokens.colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -1043,25 +966,25 @@ private fun BrowseIconPill(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
-    val bg = if (active) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard
-    val borderColor = if (active) tokens.colors.accent.copy(alpha = 0.45f) else tokens.colors.borderSubtle
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
+    val bg = if (active) tokens.colors.accent.copy(alpha = 0.20f) else tokens.colors.surfaceContainerHigh
     val tint = if (active) tokens.colors.accent else tokens.colors.textSecondary
 
     Row(
         modifier = Modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 40.dp)
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
             .background(bg)
-            .border(1.dp, borderColor, shape)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = if (label != null) 12.dp else 9.dp, vertical = 8.dp),
+            .padding(horizontal = if (label != null) 14.dp else 11.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Icon(
             imageVector = icon,
@@ -1090,36 +1013,37 @@ private fun BrowseModePill(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     Row(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(if (selected) tokens.colors.accent else tokens.colors.surfaceCard)
+            .background(if (selected) tokens.colors.accent else Color.Transparent)
             .then(
-                if (selected) Modifier else Modifier.border(1.dp, tokens.colors.borderSubtle, shape),
+                if (selected) Modifier else Modifier.border(1.dp, tokens.colors.borderDefault, shape),
             )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary,
+            tint = if (selected) tokens.colors.heroOnPrimaryCta else tokens.colors.textSecondary,
             modifier = Modifier.size(16.dp),
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary,
+            color = if (selected) tokens.colors.heroOnPrimaryCta else tokens.colors.textSecondary,
             maxLines = 1,
         )
     }
@@ -1133,32 +1057,29 @@ private fun BrowseFilterChip(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.glassCapsule)
 
     Box(
         modifier = Modifier
             .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
             .clip(shape)
-            .background(
-                if (selected) tokens.colors.accent.copy(alpha = 0.16f) else tokens.colors.surfaceCard,
-            )
-            .border(
-                width = 1.dp,
-                color = if (selected) tokens.colors.accent.copy(alpha = 0.45f) else tokens.colors.borderSubtle,
-                shape = shape,
+            .background(if (selected) tokens.colors.accent else Color.Transparent)
+            .then(
+                if (selected) Modifier else Modifier.border(1.dp, tokens.colors.borderDefault, shape),
             )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) tokens.colors.accent else tokens.colors.textSecondary,
+            color = if (selected) tokens.colors.onAccent else tokens.colors.textSecondary,
             maxLines = 1,
         )
     }
@@ -1174,7 +1095,7 @@ private fun BrowseEmptyCard(
 ) {
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(WbTokens.Radius.sheet)
 
     Box(
         modifier = Modifier
@@ -1187,8 +1108,7 @@ private fun BrowseEmptyCard(
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .clip(shape)
-                .background(tokens.colors.surfaceCard)
-                .border(1.dp, tokens.colors.borderSubtle, shape)
+                .background(tokens.colors.surfaceContainerHigh)
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1196,9 +1116,8 @@ private fun BrowseEmptyCard(
             Box(
                 modifier = Modifier
                     .size(54.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(tokens.colors.accent.copy(alpha = 0.14f))
-                    .border(1.dp, tokens.colors.accent.copy(alpha = 0.30f), RoundedCornerShape(14.dp)),
+                    .clip(CircleShape)
+                    .background(tokens.colors.accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
