@@ -120,31 +120,53 @@ class LibraryViewModel(
         _sourceFilter.value = sourceName
     }
 
-    val uiState: StateFlow<LibraryUiState> = combine(
+    private data class BaseLibraryData(
+        val myList: List<WatchlistEntry>,
+        val continueWatching: List<WatchHistoryEntry>,
+        val topContinueArtwork: ContinueBannerArtwork?,
+        val history: List<WatchHistoryEntry>,
+        val downloads: List<DownloadEntry>,
+        val mountedVolumes: Set<String>,
+    )
+
+    // Keep heavy sorting and filesystem StatFs volume checks off the fast download progress flow.
+    private val baseData = combine(
         store.watchlist,
         store.history,
         store.downloads,
-        downloads.progress,
         _topContinueArtwork,
-    ) { watchlist, history, downloadEntries, progress, bannerArt ->
+    ) { watchlist, history, downloadEntries, bannerArt ->
         val continueList = history
             .filterNot { it.isFinished }
             .filter { it.progress > 0.005f }
             .sortedByDescending { it.updatedAt }
         val topKey = continueList.firstOrNull()?.key
-        LibraryUiState(
+        BaseLibraryData(
             myList = watchlist.sortedByDescending { it.addedAt },
             continueWatching = continueList,
             topContinueArtwork = bannerArt?.takeIf { it.first == topKey }?.second,
             history = history.sortedByDescending { it.updatedAt },
-            // Active first, then newest. Something still downloading is what the user came
-            // to check on; a finished file is not going anywhere.
             downloads = downloadEntries.sortedWith(
-                compareByDescending<DownloadEntry> { !it.isComplete }
+                compareByDescending<DownloadEntry> { it.isActive }
+                    .thenByDescending { !it.isComplete }
                     .thenByDescending { it.createdAt },
             ),
-            downloadProgress = progress,
             mountedVolumes = storage.volumes().map { it.id }.toSet(),
+        )
+    }
+
+    val uiState: StateFlow<LibraryUiState> = combine(
+        baseData,
+        downloads.progress,
+    ) { base, progress ->
+        LibraryUiState(
+            myList = base.myList,
+            continueWatching = base.continueWatching,
+            topContinueArtwork = base.topContinueArtwork,
+            history = base.history,
+            downloads = base.downloads,
+            downloadProgress = progress,
+            mountedVolumes = base.mountedVolumes,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -167,6 +189,14 @@ class LibraryViewModel(
     fun pauseDownload(key: String) = downloads.pause(key)
 
     fun resumeDownload(key: String) = downloads.resume(key)
+
+    fun pauseAllDownloads() = downloads.pauseAll()
+
+    fun resumeAllDownloads() = downloads.resumeAll()
+
+    fun retryFailedDownloads() = downloads.retryAllFailed()
+
+    fun prioritizeDownload(key: String) = downloads.prioritize(key)
 
     fun deleteDownload(key: String) = downloads.remove(key)
 

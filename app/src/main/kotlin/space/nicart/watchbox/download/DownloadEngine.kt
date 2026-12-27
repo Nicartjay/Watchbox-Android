@@ -70,6 +70,20 @@ class DownloadEngine(
 
     private var cache: SimpleCache? = null
     private var manager: DownloadManager? = null
+    private val managerListeners = mutableListOf<DownloadManager.Listener>()
+
+    /** Returns the active [DownloadManager] without constructing one if idle. */
+    @Synchronized
+    fun currentManagerOrNull(): DownloadManager? = manager
+
+    /** Registers a listener that is automatically re-attached whenever [manager] is rebuilt. */
+    @Synchronized
+    fun addListener(listener: DownloadManager.Listener) {
+        if (listener !in managerListeners) {
+            managerListeners += listener
+            manager?.addListener(listener)
+        }
+    }
 
     /**
      * The manager, created on first use.
@@ -78,7 +92,11 @@ class DownloadEngine(
      * index, which is work the great majority of launches never need - most sessions never
      * touch a download at all.
      */
-    fun manager(): DownloadManager = manager ?: build().also { manager = it }
+    @Synchronized
+    fun manager(): DownloadManager = manager ?: build().also { built ->
+        manager = built
+        managerListeners.forEach { built.addListener(it) }
+    }
 
     /**
      * Applies the concurrency preference, to a running queue as well as a future one.
@@ -86,6 +104,7 @@ class DownloadEngine(
      * Set live rather than only at construction, because the manager is long-lived: a value
      * applied only when it is built would appear to do nothing until the app was restarted.
      */
+    @Synchronized
     fun useConcurrency(count: Int) {
         val clamped = count.coerceIn(DOWNLOAD_CONCURRENCY_MIN, DOWNLOAD_CONCURRENCY_MAX)
         if (clamped == concurrency) return
@@ -95,15 +114,22 @@ class DownloadEngine(
         manager?.maxParallelDownloads = clamped
     }
 
-    /** Applies the stored volume preference. Must be called before [manager]. */
-    fun useVolume(id: String?) {
-        if (id == volumeId) return
-        // A volume change invalidates the cache and index, both of which are rooted in the
-        // old directory. Releasing rather than migrating: moving gigabytes between volumes
-        // silently is worse than leaving them where they are, and the reconciler reports
-        // what is on the other volume rather than losing it.
+    /**
+     * Applies the stored volume preference.
+     *
+     * If a Media3 transfer is actively running on the current manager, defers releasing the
+     * cache so in-flight transfers are not aborted mid-stream; returns true when applied.
+     */
+    @Synchronized
+    fun useVolume(id: String?): Boolean {
+        if (id == volumeId) return true
+        val active = manager?.currentDownloads?.any {
+            it.state == androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING
+        } == true
+        if (active) return false
         release()
         volumeId = id
+        return true
     }
 
     private fun build(): DownloadManager {
@@ -149,6 +175,7 @@ class DownloadEngine(
     }
 
     /** Frees the cache and index handles. Called on a volume change. */
+    @Synchronized
     fun release() {
         manager?.release()
         manager = null

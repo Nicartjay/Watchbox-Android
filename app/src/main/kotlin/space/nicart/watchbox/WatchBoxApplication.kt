@@ -481,4 +481,16 @@ class AppContainer(
         downloads = downloadController,
         store = store,
     )
+
+    /** Increments whenever the user taps a download notification to jump straight to Library → Downloads. */
+    val openDownloadsRequestCount = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    fun requestOpenDownloads() {
+        openDownloadsRequestCount.value = openDownloadsRequestCount.value + 1L
+    }
+
+    init {
+        downloadController.onCancelTitleBatch = batchDownloads::cancel
+        downloadController.onCancelAllBatches = batchDownloads::cancelAll
+    }
 }

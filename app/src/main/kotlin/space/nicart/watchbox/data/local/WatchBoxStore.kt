@@ -465,6 +465,40 @@ class WatchBoxStore(context: Context) {
         prefs[Keys.DOWNLOADS] = json.encodeToString(current.filter { it.key != key })
     }
 
+    /**
+     * Atomically updates a single download entry inside [store.edit] so concurrent state
+     * transitions (e.g. subtitle attachment vs completion) never overwrite each other.
+     *
+     * Returning `null` from [transform] removes the entry.
+     */
+    suspend fun updateDownload(
+        key: String,
+        transform: (DownloadEntry) -> DownloadEntry?,
+    ): DownloadEntry? {
+        var result: DownloadEntry? = null
+        store.edit { prefs ->
+            val current = decodeList<DownloadEntry>(prefs[Keys.DOWNLOADS])
+            val existing = current.firstOrNull { it.key == key } ?: return@edit
+            val updated = transform(existing)
+            result = updated
+            val next = buildList {
+                if (updated != null) add(updated)
+                addAll(current.filter { it.key != key })
+            }.take(DownloadEntry.MAX_ENTRIES)
+            prefs[Keys.DOWNLOADS] = json.encodeToString(next)
+        }
+        return result
+    }
+
+    /** Atomically transforms the entire download list inside one DataStore transaction. */
+    suspend fun updateDownloads(transform: (List<DownloadEntry>) -> List<DownloadEntry>) {
+        store.edit { prefs ->
+            val current = decodeList<DownloadEntry>(prefs[Keys.DOWNLOADS])
+            val next = transform(current).take(DownloadEntry.MAX_ENTRIES)
+            prefs[Keys.DOWNLOADS] = json.encodeToString(next)
+        }
+    }
+
     /** Replaces the whole registry. For the reconciler, which rewrites it as one set. */
     suspend fun replaceDownloads(entries: List<DownloadEntry>) = store.edit { prefs ->
         prefs[Keys.DOWNLOADS] = json.encodeToString(entries.take(DownloadEntry.MAX_ENTRIES))

@@ -28,12 +28,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -61,6 +63,8 @@ import space.nicart.watchbox.ui.components.WbAsyncImage
 import space.nicart.watchbox.ui.download.EpisodeDownloadButton
 import space.nicart.watchbox.ui.download.EpisodeDownloadStatus
 import space.nicart.watchbox.ui.download.formatBytes
+import space.nicart.watchbox.ui.download.formatEta
+import space.nicart.watchbox.ui.download.formatSpeed
 
 /** A show's downloaded (or downloading) episodes grouped under one Library card. */
 internal data class DownloadGroup(
@@ -69,6 +73,8 @@ internal data class DownloadGroup(
     val entries: List<DownloadEntry>,
     val totalSizeBytes: Long,
     val activeCount: Int,
+    val pausedCount: Int = 0,
+    val failedCount: Int = 0,
     val aggregateFraction: Float,
 )
 
@@ -76,7 +82,7 @@ internal data class DownloadGroup(
  * Groups downloaded/downloading episodes by show ([DownloadEntry.titleKey]).
  *
  * Episodes within a show are sorted by episode number (unnumbered last) then creation time.
- * Groups with active downloads sort first, followed by the most recently added show.
+ * Groups with active downloads sort first, followed by paused/failed, then most recently added.
  */
 internal fun buildDownloadGroups(
     downloads: List<DownloadEntry>,
@@ -92,7 +98,9 @@ internal fun buildDownloadGroups(
         val representative = sortedEpisodes.first()
         val posterUrl = rawEntries.firstOrNull { !it.posterUrl.isNullOrBlank() }?.posterUrl
             ?: representative.posterUrl
-        val activeCount = rawEntries.count { !it.isComplete }
+        val activeCount = rawEntries.count { it.isActive }
+        val pausedCount = rawEntries.count { it.state == DownloadState.PAUSED }
+        val failedCount = rawEntries.count { it.state == DownloadState.FAILED }
         val totalSizeBytes = rawEntries.sumOf { entry ->
             progress[entry.key]?.bytesDownloaded?.takeIf { it > 0L } ?: entry.sizeBytes
         }
@@ -117,11 +125,14 @@ internal fun buildDownloadGroups(
             entries = sortedEpisodes,
             totalSizeBytes = totalSizeBytes,
             activeCount = activeCount,
+            pausedCount = pausedCount,
+            failedCount = failedCount,
             aggregateFraction = overallFraction,
         )
     }
     .sortedWith(
         compareByDescending<DownloadGroup> { it.activeCount > 0 }
+            .thenByDescending { it.pausedCount > 0 || it.failedCount > 0 }
             .thenByDescending { group -> group.entries.maxOf { it.createdAt } },
     )
 
@@ -148,7 +159,9 @@ internal fun DownloadGroupCard(
     onPlay: (DownloadEntry) -> Unit,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
+    onPrioritize: (String) -> Unit = {},
     onDeleteEpisode: (DownloadEntry) -> Unit,
+    hasMultipleQueued: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
@@ -238,25 +251,43 @@ internal fun DownloadGroupCard(
                     overflow = TextOverflow.Ellipsis,
                 )
 
-                if (group.activeCount > 0) {
+                if (group.activeCount > 0 || group.pausedCount > 0 || group.failedCount > 0) {
                     val percent = (group.aggregateFraction * 100).toInt().coerceIn(0, 100)
+                    val statusBadges = buildList {
+                        if (group.activeCount > 0) {
+                            add("${stringResource(R.string.downloads_active_count, group.activeCount)} · $percent%")
+                        }
+                        if (group.pausedCount > 0) {
+                            add(stringResource(R.string.downloads_paused_count, group.pausedCount))
+                        }
+                        if (group.failedCount > 0) {
+                            add(stringResource(R.string.downloads_failed_count, group.failedCount))
+                        }
+                    }.joinToString(" · ")
                     Text(
-                        text = "${stringResource(R.string.downloads_active_count, group.activeCount)} · $percent%",
+                        text = statusBadges,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
-                        color = tokens.colors.accent,
+                        color = when {
+                            group.activeCount > 0 -> tokens.colors.accent
+                            group.failedCount > 0 -> tokens.colors.danger
+                            else -> tokens.colors.textSecondary
+                        },
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(2.dp))
-                    LinearProgressIndicator(
-                        progress = { group.aggregateFraction },
-                        color = tokens.colors.accent,
-                        trackColor = tokens.colors.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                    )
+                    if (group.activeCount > 0 || group.pausedCount > 0) {
+                        Spacer(Modifier.height(2.dp))
+                        LinearProgressIndicator(
+                            progress = { group.aggregateFraction },
+                            color = if (group.activeCount > 0) tokens.colors.accent else tokens.colors.textMuted,
+                            trackColor = tokens.colors.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                        )
+                    }
                 }
 
                 if (!selectionMode) {
@@ -320,6 +351,11 @@ internal fun DownloadGroupCard(
                             onLongClick = { onEnterSelectionWith(entry.key) },
                             onPause = { onPause(entry.key) },
                             onResume = { onResume(entry.key) },
+                            onPrioritize = if (hasMultipleQueued && entry.state == DownloadState.QUEUED) {
+                                { onPrioritize(entry.key) }
+                            } else {
+                                null
+                            },
                             onDelete = { onDeleteEpisode(entry) },
                         )
                     }
@@ -340,6 +376,7 @@ private fun DownloadEpisodeRow(
     onLongClick: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onPrioritize: (() -> Unit)? = null,
     onDelete: () -> Unit,
 ) {
     val tokens = MaterialTheme.wb
@@ -412,14 +449,35 @@ private fun DownloadEpisodeRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = entry.episodeDisplayName(),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = tokens.colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val etaLabel = if (entry.state == DownloadState.DOWNLOADING && !status.unavailable) {
+                formatEta(status.etaSeconds)
+            } else {
+                ""
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = entry.episodeDisplayName(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = tokens.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (etaLabel.isNotBlank()) {
+                    Text(
+                        text = etaLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = tokens.colors.accent,
+                        maxLines = 1,
+                    )
+                }
+            }
 
             val subtitleParts = listOfNotNull(
                 statusLine(entry, status).takeIf { it.isNotBlank() },
@@ -439,31 +497,102 @@ private fun DownloadEpisodeRow(
 
             if (!entry.isComplete && !status.unavailable) {
                 Spacer(Modifier.height(4.dp))
-                LinearProgressIndicator(
-                    progress = { status.fraction },
-                    color = if (entry.state == DownloadState.FAILED) {
-                        tokens.colors.textMuted
-                    } else {
-                        tokens.colors.accent
-                    },
-                    trackColor = tokens.colors.surface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                )
+                val indeterminate = entry.state == DownloadState.QUEUED ||
+                    (entry.state == DownloadState.DOWNLOADING && status.fraction <= 0.005f)
+                if (indeterminate) {
+                    LinearProgressIndicator(
+                        color = tokens.colors.accent,
+                        trackColor = tokens.colors.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { status.fraction },
+                        color = if (entry.state == DownloadState.FAILED) {
+                            tokens.colors.danger
+                        } else if (entry.state == DownloadState.PAUSED) {
+                            tokens.colors.textMuted
+                        } else {
+                            tokens.colors.accent
+                        },
+                        trackColor = tokens.colors.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                    )
+                }
             }
         }
 
         if (!selectionMode) {
-            EpisodeDownloadButton(
-                status = status,
-                onDownload = onResume,
-                onPause = onPause,
-                onResume = onResume,
-                onDelete = onDelete,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onPrioritize != null) {
+                    RowMiniIconButton(
+                        icon = Icons.Rounded.VerticalAlignTop,
+                        contentDescription = stringResource(R.string.downloads_move_to_top),
+                        tint = tokens.colors.textSecondary,
+                        onClick = onPrioritize,
+                    )
+                }
+                EpisodeDownloadButton(
+                    status = status,
+                    onDownload = onResume,
+                    onPause = onPause,
+                    onResume = onResume,
+                    onDelete = onDelete,
+                )
+                // Always show an explicit Cancel/Delete action on unfinished rows that offer
+                // Pause/Resume/Retry so cancelling is never hidden behind a long-press.
+                if (!entry.isComplete && (status.canPause || entry.state == DownloadState.PAUSED || entry.state == DownloadState.FAILED)) {
+                    RowMiniIconButton(
+                        icon = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.downloads_cancel_episode),
+                        tint = tokens.colors.textMuted,
+                        onClick = onDelete,
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun RowMiniIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    val tokens = MaterialTheme.wb
+    val interaction = rememberFocusInteraction()
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .adaptiveFocus(interaction, shape, scale = false)
+            .cinemaPressScale(interaction)
+            .clip(shape)
+            .background(tokens.colors.surfaceContainerHigh)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -560,15 +689,23 @@ private fun GroupIconPill(
     }
 }
 
-internal fun DownloadEntry.episodeDisplayName(): String = episodeName.ifBlank {
-    episodeNumber.takeIf { it >= 0f }?.let { number ->
+internal fun DownloadEntry.episodeDisplayName(): String {
+    val cleaned = episodeName.trim()
+        .replace(DOWNLOAD_SEASON_EPISODE_PREFIX, "")
+        .trim()
+    if (cleaned.isNotBlank()) return cleaned
+    return episodeNumber.takeIf { it >= 0f }?.let { number ->
         val label = if (number % 1f == 0f) number.toInt().toString() else number.toString()
         "Episode $label"
-    } ?: streamLabel.ifBlank { title }
+    } ?: episodeName.trim().ifBlank { streamLabel.ifBlank { title } }
 }
 
+private val DOWNLOAD_SEASON_EPISODE_PREFIX = Regex(
+    """(?i)^(?:s(?:eason)?\s*\d+\s*[-xX·:.\s]*e(?:p\.?|pisode)?\s*\d+(?:\.\d+)?)\s*[-–—:|·•\s]*""",
+)
+
 /**
- * `47% · 1.2 GB of 2.6 GB`, `Paused · 1.2 GB`, `On removed storage`, `3.4 GB`.
+ * `47% · 1.2 GB of 2.6 GB · 5.4 MB/s`, `Paused · 1.2 GB`, `On removed storage`, `3.4 GB`.
  */
 @Composable
 private fun statusLine(entry: DownloadEntry, status: EpisodeDownloadStatus): String {
@@ -576,23 +713,46 @@ private fun statusLine(entry: DownloadEntry, status: EpisodeDownloadStatus): Str
 
     val done = formatBytes(status.sizeBytes)
     val percent = (status.fraction * 100).toInt()
+    val speed = formatSpeed(status.bytesPerSecond)
 
     return when (entry.state) {
-        DownloadState.QUEUED -> stringResource(R.string.download_state_queued)
-
-        DownloadState.DOWNLOADING -> if (status.totalBytes > 0L) {
-            stringResource(
-                R.string.download_state_downloading_of,
-                percent,
-                done,
-                formatBytes(status.totalBytes),
-            )
+        DownloadState.QUEUED -> if (status.sizeBytes > 0L) {
+            "${stringResource(R.string.download_state_queued)} · $done"
         } else {
-            stringResource(R.string.download_state_downloading, percent, done)
+            stringResource(R.string.download_state_queued)
         }
 
-        DownloadState.PAUSED -> stringResource(R.string.download_state_paused, done)
-        DownloadState.FAILED -> stringResource(R.string.download_state_failed)
+        DownloadState.DOWNLOADING -> {
+            val base = if (status.totalBytes > 0L) {
+                stringResource(
+                    R.string.download_state_downloading_of,
+                    percent,
+                    done,
+                    formatBytes(status.totalBytes),
+                )
+            } else {
+                stringResource(R.string.download_state_downloading, percent, done)
+            }
+            listOfNotNull(
+                base,
+                speed.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+        }
+
+        DownloadState.PAUSED -> {
+            val reason = status.errorMessage.takeIf { it.isNotBlank() && status.pauseReason == "wifi" }
+            if (reason != null) {
+                listOfNotNull(reason, done.takeIf { status.sizeBytes > 0L }).joinToString(" · ")
+            } else if (status.sizeBytes > 0L) {
+                stringResource(R.string.download_state_paused, done)
+            } else {
+                "Paused"
+            }
+        }
+
+        DownloadState.FAILED -> status.errorMessage.takeIf { it.isNotBlank() }
+            ?: stringResource(R.string.download_state_failed)
+
         DownloadState.COMPLETED -> done
     }
 }

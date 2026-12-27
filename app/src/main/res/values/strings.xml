@@ -487,6 +487,13 @@
     <string name="downloads_show_count_one">1 title</string>
     <string name="downloads_show_count_many">%1$d titles</string>
     <string name="downloads_active_count">%1$d downloading</string>
+    <string name="downloads_paused_count">%1$d paused</string>
+    <string name="downloads_failed_count">%1$d failed</string>
+    <string name="downloads_pause_all">Pause all</string>
+    <string name="downloads_resume_all">Resume all</string>
+    <string name="downloads_retry_failed">Retry failed</string>
+    <string name="downloads_move_to_top">Download next</string>
+    <string name="downloads_cancel_episode">Cancel download</string>
     <string name="downloads_cancel_selection">Cancel selection</string>
     <string name="downloads_server_count_one">1 server</string>
     <string name="downloads_server_count_many">%1$d servers</string>

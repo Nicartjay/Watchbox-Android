@@ -35,6 +35,9 @@ class MediaDownloadService : DownloadService(
 
     override fun getDownloadManager(): DownloadManager {
         val container = (application as WatchBoxApplication).container
+        // Ensure volume, concurrency, listener, and resolver entries are initialized even
+        // when Android starts this service cold in the background via PlatformScheduler.
+        container.downloadController.ensureInitializedSync()
         return container.downloadEngine.manager()
     }
 

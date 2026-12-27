@@ -2432,12 +2432,10 @@ private fun AboutHeroCard(
 
                 updateState.update.releaseNotes.takeIf { it.isNotBlank() }?.let { notes ->
                     Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = notes,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.colors.textSecondary,
-                        maxLines = 6,
-                        overflow = TextOverflow.Ellipsis,
+                    WbMarkdownText(
+                        markdown = notes,
+                        textColor = tokens.colors.textSecondary,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 

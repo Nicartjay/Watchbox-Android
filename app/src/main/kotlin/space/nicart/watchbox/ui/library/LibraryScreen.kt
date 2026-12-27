@@ -51,6 +51,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -110,6 +113,7 @@ import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.tvInitialFocus
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.data.local.DownloadEntry
+import space.nicart.watchbox.data.local.DownloadState
 import space.nicart.watchbox.data.local.WatchHistoryEntry
 import space.nicart.watchbox.data.local.WatchlistEntry
 import coil.compose.SubcomposeAsyncImage
@@ -156,6 +160,8 @@ fun LibraryScreen(
     onOpenSettings: (() -> Unit)? = null,
     /** Optional History shortcut triggered by tapping the Watched stat column. */
     onOpenHistory: (() -> Unit)? = null,
+    /** Increments when the user taps a download notification to jump straight into Downloads. */
+    openDownloadsSignal: Long = 0L,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val activeTabName by viewModel.activeTabName.collectAsStateWithLifecycle()
@@ -202,8 +208,15 @@ fun LibraryScreen(
         }
     }
 
+    LaunchedEffect(openDownloadsSignal) {
+        if (openDownloadsSignal > 0L) {
+            viewModel.selectTab(LibraryTab.DOWNLOADS.name)
+            showSubView = true
+        }
+    }
+
     val activeDownloadCount = remember(state.downloads) {
-        state.downloads.count { !it.isComplete }
+        state.downloads.count { it.isActive }
     }
     val downloadTitleCount = remember(state.downloads) {
         state.downloads.map { it.titleKey }.distinct().size
@@ -486,6 +499,10 @@ fun LibraryScreen(
                         onPlay = onPlayDownload,
                         onPause = viewModel::pauseDownload,
                         onResume = viewModel::resumeDownload,
+                        onPauseAll = viewModel::pauseAllDownloads,
+                        onResumeAll = viewModel::resumeAllDownloads,
+                        onRetryFailed = viewModel::retryFailedDownloads,
+                        onPrioritize = viewModel::prioritizeDownload,
                         onDelete = { target -> pendingDelete = target },
                     )
                 }
@@ -986,6 +1003,10 @@ private fun DownloadsTab(
     onPlay: ((DownloadEntry) -> Unit)?,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    onRetryFailed: () -> Unit,
+    onPrioritize: (String) -> Unit,
     onDelete: (DownloadDeleteTarget) -> Unit,
 ) {
     if (state.downloads.isEmpty()) {
@@ -1014,6 +1035,11 @@ private fun DownloadsTab(
             totalBytes = live?.totalBytes ?: 0L,
             unavailable = entry.volumeId.isNotBlank() && entry.volumeId !in state.mountedVolumes,
             isRemuxed = entry.isRemuxed,
+            isPausable = entry.isPausable,
+            bytesPerSecond = live?.bytesPerSecond ?: 0L,
+            etaSeconds = live?.etaSeconds ?: -1L,
+            errorMessage = entry.errorMessage,
+            pauseReason = entry.pauseReason,
         )
     }
 
@@ -1035,7 +1061,13 @@ private fun DownloadsTab(
 
     val totalEpisodes = state.downloads.size
     val totalSizeBytes = remember(allGroups) { allGroups.sumOf { it.totalSizeBytes } }
-    val activeTotal = remember(state.downloads) { state.downloads.count { !it.isComplete } }
+    val activeTotal = remember(state.downloads) { state.downloads.count { it.isActive } }
+    val pausableActiveTotal = remember(state.downloads) {
+        state.downloads.count { it.isActive && (it.state == DownloadState.QUEUED || it.canPause) }
+    }
+    val pausedTotal = remember(state.downloads) { state.downloads.count { it.state == DownloadState.PAUSED } }
+    val failedTotal = remember(state.downloads) { state.downloads.count { it.state == DownloadState.FAILED } }
+    val queuedTotal = remember(state.downloads) { state.downloads.count { it.state == DownloadState.QUEUED } }
     val selectedEntries = remember(state.downloads, selectedKeys) {
         state.downloads.filter { it.key in selectedKeys }
     }
@@ -1053,6 +1085,9 @@ private fun DownloadsTab(
             groupCount = allGroups.size,
             episodeCount = totalEpisodes,
             activeCount = activeTotal,
+            pausedCount = pausedTotal,
+            failedCount = failedTotal,
+            pausableActiveCount = pausableActiveTotal,
             totalSizeBytes = totalSizeBytes,
             selectionMode = selectionMode,
             selectedCount = selectedEntries.size,
@@ -1060,6 +1095,9 @@ private fun DownloadsTab(
             allSelected = selectedEntries.size == totalEpisodes && totalEpisodes > 0,
             onEnterSelection = { onSelectionModeChange(true) },
             onExitSelection = { onSelectionModeChange(false) },
+            onPauseAll = onPauseAll,
+            onResumeAll = onResumeAll,
+            onRetryFailed = onRetryFailed,
             onToggleSelectAll = {
                 if (selectedEntries.size == totalEpisodes) {
                     onSelectedKeysChange(emptySet())
@@ -1100,8 +1138,8 @@ private fun DownloadsTab(
 
         val downloadColumns = if (isWide && groups.size > 1) 2 else 1
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(downloadColumns),
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Fixed(downloadColumns),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = padding,
@@ -1109,9 +1147,9 @@ private fun DownloadsTab(
                 bottom = 24.dp + NavOverlayPadding,
             ),
             horizontalArrangement = Arrangement.spacedBy(columnGap),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalItemSpacing = 12.dp,
         ) {
-            items(items = groups, key = { it.titleKey }) { group ->
+            staggeredItems(items = groups, key = { it.titleKey }) { group ->
                 val groupDeleteLabel = if (group.entries.size == 1) {
                     group.entries.first().episodeDisplayName()
                 } else {
@@ -1166,6 +1204,8 @@ private fun DownloadsTab(
                     onPlay = { entry -> onPlay?.invoke(entry) },
                     onPause = onPause,
                     onResume = onResume,
+                    onPrioritize = onPrioritize,
+                    hasMultipleQueued = queuedTotal > 1,
                     onDeleteEpisode = { entry ->
                         onDelete(
                             DownloadDeleteTarget(
@@ -1187,6 +1227,9 @@ private fun DownloadsToolbar(
     groupCount: Int,
     episodeCount: Int,
     activeCount: Int,
+    pausedCount: Int,
+    failedCount: Int,
+    pausableActiveCount: Int,
     totalSizeBytes: Long,
     selectionMode: Boolean,
     selectedCount: Int,
@@ -1194,6 +1237,9 @@ private fun DownloadsToolbar(
     allSelected: Boolean,
     onEnterSelection: () -> Unit,
     onExitSelection: () -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    onRetryFailed: () -> Unit,
     onToggleSelectAll: () -> Unit,
     onDeleteSelected: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1218,40 +1264,89 @@ private fun DownloadsToolbar(
             totalSizeBytes.takeIf { it > 0L }?.let(::formatBytes),
         ).joinToString(" · ")
 
-        Row(
+        Column(
             modifier = modifier
                 .clip(shape)
                 .background(tokens.colors.surfaceContainerLow)
                 .padding(horizontal = 16.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = tokens.colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (activeCount > 0) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        text = stringResource(R.string.downloads_active_count, activeCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = tokens.colors.accent,
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = tokens.colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    val queueStatusParts = buildList {
+                        if (activeCount > 0) add(stringResource(R.string.downloads_active_count, activeCount))
+                        if (pausedCount > 0) add(stringResource(R.string.downloads_paused_count, pausedCount))
+                        if (failedCount > 0) add(stringResource(R.string.downloads_failed_count, failedCount))
+                    }
+                    if (queueStatusParts.isNotEmpty()) {
+                        Text(
+                            text = queueStatusParts.joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                activeCount > 0 -> tokens.colors.accent
+                                failedCount > 0 -> tokens.colors.danger
+                                else -> tokens.colors.textSecondary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                ToolbarPillButton(
+                    label = stringResource(R.string.downloads_select),
+                    icon = Icons.Rounded.Checklist,
+                    onClick = onEnterSelection,
+                )
+            }
+
+            if (pausableActiveCount > 0 || pausedCount > 0 || failedCount > 0) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (pausableActiveCount > 0) {
+                        item(key = "pause-all") {
+                            ToolbarPillButton(
+                                label = stringResource(R.string.downloads_pause_all),
+                                onClick = onPauseAll,
+                            )
+                        }
+                    }
+                    if (pausedCount > 0) {
+                        item(key = "resume-all") {
+                            ToolbarPillButton(
+                                label = stringResource(R.string.downloads_resume_all),
+                                fill = tokens.colors.accent,
+                                contentColor = tokens.colors.onAccent,
+                                onClick = onResumeAll,
+                            )
+                        }
+                    }
+                    if (failedCount > 0) {
+                        item(key = "retry-failed") {
+                            ToolbarPillButton(
+                                label = stringResource(R.string.downloads_retry_failed),
+                                onClick = onRetryFailed,
+                            )
+                        }
+                    }
                 }
             }
-            ToolbarPillButton(
-                label = stringResource(R.string.downloads_select),
-                icon = Icons.Rounded.Checklist,
-                onClick = onEnterSelection,
-            )
         }
     } else {
         val selectedSummary = listOfNotNull(

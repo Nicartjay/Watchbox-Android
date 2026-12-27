@@ -63,7 +63,7 @@ class UpdateChecker(
             else -> UpdateResult.Available(
                 AppUpdate(
                     versionName = remote,
-                    releaseNotes = release.body.orEmpty().trim(),
+                    releaseNotes = release.body.orEmpty().asMarkdownNotes(),
                     apkUrl = asset.downloadUrl,
                     apkSizeBytes = asset.size,
                     releaseUrl = release.htmlUrl,
@@ -113,7 +113,7 @@ class UpdateChecker(
                     // The tag is the reliable one: `name` is free text and is sometimes
                     // left empty or set to something that is not a version at all.
                     version = release.tagName.removePrefix("v").ifBlank { release.name.orEmpty() },
-                    notes = release.body.orEmpty().asPlainNotes(),
+                    notes = release.body.orEmpty().asMarkdownNotes(),
                     url = release.htmlUrl,
                 )
             }
@@ -311,6 +311,41 @@ internal data class GithubAsset(
  *
  * Top-level and internal so it can be tested without the network.
  */
+/**
+ * Cleans a GitHub release body for [WbMarkdownText] while preserving all Markdown structure
+ * (headings, horizontal rules, bullets, nested sub-bullets, bold, inline code, and links).
+ *
+ * Drops the redundant top `## WatchBox <version>` and `### Changes` headings (the version badge
+ * is already rendered above the notes) and strips conventional-commit prefixes/hashes on
+ * auto-generated commit bullets without disturbing hand-written release notes.
+ */
+internal fun String.asMarkdownNotes(): String = replace("\r\n", "\n")
+    .trim()
+    .lineSequence()
+    .filterNot { it.trim().startsWith("## WatchBox") }
+    .filterNot { it.trim().equals("### Changes", ignoreCase = true) }
+    .map { rawLine ->
+        val trimmed = rawLine.trim()
+        val leading = rawLine.takeWhile { it == ' ' || it == '\t' }
+        when {
+            trimmed.startsWith("- ") -> {
+                val content = trimmed.removePrefix("- ")
+                val cleaned = if (CONVENTIONAL_PREFIX.containsMatchIn(content) ||
+                    COMMIT_HASH_SUFFIX.containsMatchIn(content)
+                ) {
+                    content.asCommitSummary()
+                } else {
+                    content
+                }
+                "$leading- $cleaned"
+            }
+            else -> rawLine.trimEnd()
+        }
+    }
+    .joinToString("\n")
+    .replace(Regex("""\n{3,}"""), "\n\n")
+    .trim()
+
 internal fun String.asPlainNotes(): String = trim()
     .lineSequence()
     .map { it.trim() }
@@ -342,6 +377,8 @@ private fun String.asCommitSummary(): String {
     val summary = CONVENTIONAL_PREFIX.replace(withoutHash, "").trim()
     return summary.replaceFirstChar { it.uppercase() }
 }
+
+private val COMMIT_HASH_SUFFIX = Regex("""\s*\([0-9a-f]{7,40}\)\s*$""")
 
 /** `type(scope):` or `type:` at the start of a commit subject. */
 private val CONVENTIONAL_PREFIX =

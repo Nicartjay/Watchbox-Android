@@ -94,6 +94,13 @@ fun TvApp(container: AppContainer, modifier: Modifier = Modifier) {
         ),
     )
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+    val openDownloadsSignal by container.openDownloadsRequestCount.collectAsStateWithLifecycle()
+
+    androidx.compose.runtime.LaunchedEffect(openDownloadsSignal) {
+        if (openDownloadsSignal > 0L) {
+            navController.popBackStack(Routes.Tabs, inclusive = false)
+        }
+    }
 
     Box(modifier = modifier) {
 
@@ -103,6 +110,11 @@ fun TvApp(container: AppContainer, modifier: Modifier = Modifier) {
     ) {
         composable<Routes.Tabs> {
             TvTabShell(container = container) { tab, selectTab ->
+                androidx.compose.runtime.LaunchedEffect(openDownloadsSignal) {
+                    if (openDownloadsSignal > 0L) {
+                        selectTab(AppTab.LIBRARY)
+                    }
+                }
                 TvTabContent(
                     tab = tab,
                     container = container,
@@ -700,6 +712,8 @@ private fun TvTabContent(
                     )
                 },
                 onOpenHistory = { onSelectTab(AppTab.HISTORY) },
+                openDownloadsSignal = container.openDownloadsRequestCount
+                    .collectAsStateWithLifecycle().value,
             )
         }
 

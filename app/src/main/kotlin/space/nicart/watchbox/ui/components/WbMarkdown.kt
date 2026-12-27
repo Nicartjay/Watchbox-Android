@@ -184,6 +184,10 @@ internal fun parseInlineMarkdownTokens(text: String): List<InlineMarkdownToken> 
     return out
 }
 
+private val MARKDOWN_ESCAPE_REGEX = Regex("""\\([\\`*_{}\[\]()#+\-.!<>])""")
+
+private fun String.unescapeMarkdown(): String = replace(MARKDOWN_ESCAPE_REGEX, "$1")
+
 internal fun buildInlineMarkdownString(
     text: String,
     strongColor: Color,
@@ -192,15 +196,15 @@ internal fun buildInlineMarkdownString(
 ): AnnotatedString = buildAnnotatedString {
     parseInlineMarkdownTokens(text).forEach { token ->
         when (token) {
-            is InlineMarkdownToken.Plain -> append(token.text)
+            is InlineMarkdownToken.Plain -> append(token.text.unescapeMarkdown())
             is InlineMarkdownToken.Bold -> {
                 pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = strongColor))
-                append(token.text)
+                append(token.text.unescapeMarkdown())
                 pop()
             }
             is InlineMarkdownToken.Italic -> {
                 pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-                append(token.text)
+                append(token.text.unescapeMarkdown())
                 pop()
             }
             is InlineMarkdownToken.BoldItalic -> {
@@ -211,12 +215,12 @@ internal fun buildInlineMarkdownString(
                         color = strongColor,
                     ),
                 )
-                append(token.text)
+                append(token.text.unescapeMarkdown())
                 pop()
             }
             is InlineMarkdownToken.Strike -> {
                 pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
-                append(token.text)
+                append(token.text.unescapeMarkdown())
                 pop()
             }
             is InlineMarkdownToken.Code -> {
@@ -239,7 +243,7 @@ internal fun buildInlineMarkdownString(
                         textDecoration = TextDecoration.Underline,
                     ),
                 )
-                append(token.label)
+                append(token.label.unescapeMarkdown())
                 pop()
             }
         }
@@ -271,26 +275,29 @@ fun WbMarkdownText(
             when (block) {
                 is MarkdownBlock.Heading -> {
                     val headingStyle = when (block.level) {
-                        1 -> MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 15.sp,
+                        1 -> MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            lineHeight = 23.sp,
                             fontWeight = FontWeight.Bold,
                         )
-                        2 -> MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.5.sp,
+                        2 -> MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.5.sp,
+                            lineHeight = 21.sp,
                             fontWeight = FontWeight.Bold,
                         )
-                        else -> MaterialTheme.typography.labelMedium.copy(
+                        else -> MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 14.5.sp,
+                            lineHeight = 20.sp,
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    val headingColor = if (block.level <= 2) strongColor else accentColor
                     Text(
                         text = remember(block.text, strongColor, accentColor, codeBgColor) {
                             buildInlineMarkdownString(block.text, strongColor, accentColor, codeBgColor)
                         },
                         style = headingStyle,
-                        color = headingColor,
-                        modifier = Modifier.padding(top = 4.dp),
+                        color = strongColor,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
                     )
                 }
 

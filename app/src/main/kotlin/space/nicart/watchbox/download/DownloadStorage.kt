@@ -91,6 +91,28 @@ class DownloadStorage(private val context: Context) {
     fun remuxFile(volumeId: String?, downloadKey: String): File =
         File(File(resolveRoot(volumeId), REMUX_DIR).apply { mkdirs() }, "${downloadKey.toFileName()}.mkv")
 
+    /**
+     * Per-episode staging directory holding downloaded HLS segments so downloads can pause,
+     * survive app restarts, and resume from the last completed segment before local remuxing.
+     */
+    fun hlsStagingDir(volumeId: String?, downloadKey: String): File =
+        File(File(resolveRoot(volumeId), HLS_STAGING_DIR).apply { mkdirs() }, downloadKey.toFileName())
+
+    /** Deletes any staged HLS segments for [downloadKey]. */
+    fun deleteHlsStaging(volumeId: String?, downloadKey: String) {
+        runCatching { hlsStagingDir(volumeId, downloadKey).deleteRecursively() }
+    }
+
+    /** Total bytes already downloaded in staging for [downloadKey], or 0 when absent. */
+    fun hlsStagingBytes(volumeId: String?, downloadKey: String): Long {
+        val dir = hlsStagingDir(volumeId, downloadKey)
+        if (!dir.isDirectory) return 0L
+        return dir.listFiles()
+            ?.filter { it.isFile && (it.name.endsWith(".seg") || it.name == "init.mp4") }
+            ?.sumOf { it.length() }
+            ?: 0L
+    }
+
     /** Deletes an episode's subtitle files. Called when its download is removed. */
     fun deleteSubtitles(volumeId: String?, downloadKey: String) {
         runCatching { subtitleDir(volumeId, downloadKey).deleteRecursively() }
@@ -192,6 +214,9 @@ class DownloadStorage(private val context: Context) {
 
         /** Remuxed single-file downloads, beside the cache rather than inside it. */
         const val REMUX_DIR = "files"
+
+        /** Resumable HLS segment staging directories, cleaned up on completion or cancel. */
+        const val HLS_STAGING_DIR = "hls_staging"
 
         /**
          * Cached poster and backdrop for a downloaded title's page.

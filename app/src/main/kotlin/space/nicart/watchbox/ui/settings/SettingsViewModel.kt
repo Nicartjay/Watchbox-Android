@@ -203,20 +203,18 @@ class SettingsViewModel(
     fun setDownloadVolume(volumeId: String) {
         viewModelScope.launch {
             store.setDownloadVolume(volumeId)
+            downloads.applyVolume(volumeId)
             refreshStorage()
         }
     }
 
     /**
-     * Deletes every download.
-     *
-     * Both halves, in that order: the engine owns the bytes and the registry only indexes
-     * them, so clearing the index first would leave files with nothing pointing at them.
+     * Deletes every download, waiting for active jobs, staged HLS segments, and files to be
+     * removed from disk before clearing the registry and refreshing storage totals.
      */
     fun clearDownloads() {
         viewModelScope.launch {
             downloads.removeAll()
-            store.clearDownloads()
             refreshStorage()
         }
     }

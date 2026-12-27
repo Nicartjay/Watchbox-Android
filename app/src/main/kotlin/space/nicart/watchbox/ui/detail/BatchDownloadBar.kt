@@ -116,6 +116,15 @@ internal fun BatchDownloadProgressBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (!state.lastError.isNullOrBlank()) {
+                    Text(
+                        text = state.lastError,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.colors.danger,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             TextButton(onClick = if (state.isRunning) onStop else onDismiss) {

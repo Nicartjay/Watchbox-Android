@@ -11,9 +11,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import space.nicart.watchbox.data.local.DownloadEntry
-import space.nicart.watchbox.data.local.DownloadState
 import space.nicart.watchbox.data.local.WatchBoxStore
 import space.nicart.watchbox.domain.AnimeDetail
 import space.nicart.watchbox.domain.AnimeRepository
@@ -23,7 +20,7 @@ import space.nicart.watchbox.download.DownloadController
 import space.nicart.watchbox.ui.player.facets
 import java.util.concurrent.ConcurrentHashMap
 
-/** Live preparation progress for a multi-episode batch download on a series detail page. */
+/** Live status for a multi-episode batch download on a series detail page. */
 data class BatchDownloadState(
     val total: Int = 0,
     val processed: Int = 0,
@@ -36,27 +33,35 @@ data class BatchDownloadState(
     val currentEpisodeLabel: String = "",
     val lastError: String? = null,
 ) {
-    val isVisible: Boolean get() = total > 0 && (isRunning || queued > 0 || failed > 0)
+    val isVisible: Boolean get() = total > 0 && (isRunning || queued > 0 || failed > 0 || lastError != null)
 }
 
 /**
- * Picks the best stream for a subsequent episode in a batch download.
+ * Ranks all usable streams for an episode in a batch download so the downloader can both pick
+ * the best match initially and automatically fail over to the next server with the same quality
+ * if the preferred server's link is dead or broken.
  *
  * Priority order:
  * 1. Preferred server + exact same quality (+ matching dub when specified).
  * 2. Preferred server + closest available resolution (preferring <= preferred, else nearest above).
- * 3. Next available server with the exact same quality (+ matching dub when specified).
- * 4. Closest available resolution across any server (preferring <= preferred, else nearest above).
+ * 3. Other available servers with the exact same quality (+ matching dub when specified).
+ * 4. Closest available resolution across remaining servers (preferring <= preferred, else nearest above).
  */
-internal fun pickBatchDownloadStream(
+internal fun rankBatchDownloadStreams(
     streams: List<StreamOption>,
     preferredServer: String,
     preferredQuality: String?,
     preferredResolution: Int,
     preferredDub: String?,
-): StreamOption? {
-    val usable = streams.filter { it.url.isNotBlank() }
-    if (usable.isEmpty()) return null
+    excludedServers: Set<String> = emptySet(),
+): List<StreamOption> {
+    val usable = streams
+        .filter { it.url.isNotBlank() }
+        .filterNot { stream ->
+            val server = stream.facets.server
+            server.isNotBlank() && excludedServers.any { it.equals(server, ignoreCase = true) }
+        }
+    if (usable.isEmpty()) return emptyList()
 
     fun StreamOption.matchesServer(): Boolean =
         preferredServer.isNotBlank() && facets.server.equals(preferredServer, ignoreCase = true)
@@ -68,45 +73,80 @@ internal fun pickBatchDownloadStream(
         return byLabel || byHeight
     }
 
-    fun List<StreamOption>.preferDub(): List<StreamOption> {
+    fun StreamOption.matchesDub(): Boolean =
+        !preferredDub.isNullOrBlank() && facets.dub.equals(preferredDub, ignoreCase = true)
+
+    fun List<StreamOption>.sortByDub(): List<StreamOption> {
         if (preferredDub.isNullOrBlank()) return this
-        return filter { it.facets.dub.equals(preferredDub, ignoreCase = true) }
-            .ifEmpty { this }
+        return sortedByDescending { it.matchesDub() }
     }
 
-    fun List<StreamOption>.pickClosestResolution(): StreamOption? {
-        if (isEmpty()) return null
-        if (preferredResolution > 0) {
-            filter { it.resolution in 1..preferredResolution }
-                .maxByOrNull { it.resolution }
-                ?.let { return it }
-            filter { it.resolution > preferredResolution }
-                .minByOrNull { it.resolution }
-                ?.let { return it }
+    fun List<StreamOption>.sortByClosestResolution(): List<StreamOption> {
+        if (preferredResolution <= 0) {
+            return sortedWith(
+                compareByDescending<StreamOption> { it.matchesDub() }
+                    .thenByDescending { it.resolution },
+            )
         }
-        return maxByOrNull { it.resolution } ?: firstOrNull()
+        val atOrBelow = filter { it.resolution in 1..preferredResolution }
+            .sortedWith(
+                compareByDescending<StreamOption> { it.matchesDub() }
+                    .thenByDescending { it.resolution },
+            )
+        val above = filter { it.resolution > preferredResolution }
+            .sortedWith(
+                compareByDescending<StreamOption> { it.matchesDub() }
+                    .thenBy { it.resolution },
+            )
+        val unknown = filter { it.resolution <= 0 }.sortByDub()
+        return atOrBelow + above + unknown
+    }
+
+    val seenUrls = LinkedHashSet<String>()
+    val ranked = mutableListOf<StreamOption>()
+    fun addAllUnique(list: List<StreamOption>) {
+        list.forEach { s ->
+            if (seenUrls.add(s.url)) ranked += s
+        }
     }
 
     val onPreferredServer = usable.filter { it.matchesServer() }
     if (onPreferredServer.isNotEmpty()) {
-        // Tier 1: exact same server + exact same quality
-        val exactSameServer = onPreferredServer.filter { it.matchesQuality() }
-        if (exactSameServer.isNotEmpty()) {
-            return exactSameServer.preferDub().firstOrNull()
-        }
-        // Tier 2: same server + nearest resolution
-        return onPreferredServer.preferDub().pickClosestResolution()
+        // Tier 1: preferred server + exact same quality
+        addAllUnique(onPreferredServer.filter { it.matchesQuality() }.sortByDub())
+        // Tier 2: preferred server + closest resolution
+        addAllUnique(onPreferredServer.sortByClosestResolution())
     }
 
-    // Tier 3: preferred server unavailable -> next available server with the exact same quality
-    val sameQualityOtherServer = usable.filter { it.matchesQuality() }
-    if (sameQualityOtherServer.isNotEmpty()) {
-        return sameQualityOtherServer.preferDub().firstOrNull()
-    }
+    val otherServers = usable.filterNot { it.matchesServer() }
+    // Tier 3: other servers with exact same quality (deduped so failover tries distinct servers first)
+    val sameQualityOthers = otherServers
+        .filter { it.matchesQuality() }
+        .sortByDub()
+    addAllUnique(sameQualityOthers)
 
-    // Tier 4: closest resolution on any available server
-    return usable.preferDub().pickClosestResolution()
+    // Tier 4: remaining servers ordered by closest resolution
+    addAllUnique(otherServers.sortByClosestResolution())
+
+    return ranked
 }
+
+/**
+ * Picks the best stream for a subsequent episode in a batch download.
+ */
+internal fun pickBatchDownloadStream(
+    streams: List<StreamOption>,
+    preferredServer: String,
+    preferredQuality: String?,
+    preferredResolution: Int,
+    preferredDub: String?,
+): StreamOption? = rankBatchDownloadStreams(
+    streams = streams,
+    preferredServer = preferredServer,
+    preferredQuality = preferredQuality,
+    preferredResolution = preferredResolution,
+    preferredDub = preferredDub,
+).firstOrNull()
 
 internal fun isExactBatchStreamMatch(
     stream: StreamOption,
@@ -129,18 +169,18 @@ internal fun isExactBatchStreamMatch(
 }
 
 /**
- * Application-scoped coordinator that resolves and queues multi-episode batch downloads sequentially
- * through [DownloadController.enqueue] using the user's selected server and quality (falling back
- * to the next server offering the same quality when the preferred server is absent).
+ * Application-scoped coordinator that queues multi-episode batch downloads lazily through
+ * [DownloadController.enqueueBatchLazy].
  *
- * Lives on [space.nicart.watchbox.AppContainer] so navigating away from Detail does not cancel
- * queuing the remaining episodes.
+ * Episodes enter the unified queue immediately with their chosen server, quality, and dub
+ * preferences and resolve fresh URLs only when entering an active download slot — avoiding
+ * double-resolution, expiring URLs while waiting in queue, and long upfront preparation delays.
  */
 @UnstableApi
 class BatchDownloadCoordinator(
-    private val repository: AnimeRepository,
+    @Suppress("unused") private val repository: AnimeRepository,
     private val downloads: DownloadController,
-    private val store: WatchBoxStore,
+    @Suppress("unused") private val store: WatchBoxStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -161,7 +201,6 @@ class BatchDownloadCoordinator(
         val preferredServer = facets.server
         val preferredQuality = facets.quality
         val preferredResolution = chosenStream.resolution
-        val preferredDub = facets.dub
 
         val titleKey = detail.key
         activeJobs.remove(titleKey)?.cancel()
@@ -181,93 +220,47 @@ class BatchDownloadCoordinator(
             )
         }
 
-        val job = scope.launch {
+        lateinit var launchedJob: Job
+        launchedJob = scope.launch {
             try {
-                val existingByKey = store.currentDownloads().associateBy { it.key }
-                var queuedCount = 0
-                var skippedCount = 0
-                var failedCount = 0
-                var processedCount = 0
-                var lastError: String? = null
-
-                for (episode in uniqueEpisodes) {
-                    update(titleKey) {
-                        it.copy(currentEpisodeLabel = episode.displayName)
-                    }
-
-                    val existingKey = "${detail.sourceId}::${detail.url}::${episode.url}"
-                    val existing = existingByKey[existingKey]
-                    val alreadyPresent = existing != null &&
-                        existing.state != DownloadState.FAILED
-                    if (alreadyPresent) {
-                        skippedCount++
-                        processedCount++
-                        update(titleKey) {
-                            it.copy(
-                                processed = processedCount,
-                                skipped = skippedCount,
-                            )
-                        }
-                        continue
-                    }
-
-                    val targetStream = if (episode.url == anchorEpisodeUrl) {
-                        chosenStream
-                    } else {
-                        resolveEpisodeStream(
-                            sourceId = detail.sourceId,
-                            episodeUrl = episode.url,
-                            preferredServer = preferredServer,
-                            preferredQuality = preferredQuality,
-                            preferredResolution = preferredResolution,
-                            preferredDub = preferredDub,
-                        )
-                    }
-
-                    if (targetStream != null) {
-                        try {
-                            downloads.enqueue(
-                                sourceId = detail.sourceId,
-                                animeUrl = detail.url,
-                                title = detail.title,
-                                posterUrl = detail.posterUrl,
-                                sourceName = detail.sourceName,
-                                episode = episode,
-                                stream = targetStream,
-                                subtitle = null,
-                                detail = detail,
-                            ).await()
-                            queuedCount++
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (error: Exception) {
-                            failedCount++
-                            lastError = error.message ?: "Failed to queue ${episode.displayName}"
-                        }
-                    } else {
-                        failedCount++
-                        lastError = "No playable server found for ${episode.displayName}"
-                    }
-
-                    processedCount++
-                    update(titleKey) {
-                        it.copy(
-                            processed = processedCount,
-                            queued = queuedCount,
-                            skipped = skippedCount,
-                            failed = failedCount,
-                            lastError = lastError,
-                        )
-                    }
+                val result = downloads.enqueueBatchLazy(
+                    detail = detail,
+                    episodes = uniqueEpisodes,
+                    anchorEpisodeUrl = anchorEpisodeUrl,
+                    chosenStream = chosenStream,
+                )
+                update(titleKey) {
+                    it.copy(
+                        processed = uniqueEpisodes.size,
+                        queued = result.queued,
+                        skipped = result.skipped,
+                        failed = if (result.error != null) uniqueEpisodes.size - result.queued - result.skipped else 0,
+                        isRunning = false,
+                        currentEpisodeLabel = "",
+                        lastError = result.error,
+                    )
                 }
             } catch (error: CancellationException) {
                 throw error
+            } catch (error: Exception) {
+                update(titleKey) {
+                    it.copy(
+                        processed = uniqueEpisodes.size,
+                        failed = uniqueEpisodes.size,
+                        isRunning = false,
+                        currentEpisodeLabel = "",
+                        lastError = error.message ?: "Could not queue episodes.",
+                    )
+                }
             } finally {
-                activeJobs.remove(titleKey)
-                update(titleKey) { it.copy(isRunning = false, currentEpisodeLabel = "") }
+                // Only clear tracking and running state if this job is still the active one
+                // for [titleKey], preventing a cancelled previous batch from clobbering a new one.
+                if (activeJobs.remove(titleKey, launchedJob)) {
+                    update(titleKey) { it.copy(isRunning = false, currentEpisodeLabel = "") }
+                }
             }
         }
-        activeJobs[titleKey] = job
+        activeJobs[titleKey] = launchedJob
     }
 
     fun cancel(titleKey: String) {
@@ -275,56 +268,14 @@ class BatchDownloadCoordinator(
         update(titleKey) { it.copy(isRunning = false, currentEpisodeLabel = "") }
     }
 
+    fun cancelAll() {
+        val keys = activeJobs.keys.toList()
+        keys.forEach { cancel(it) }
+    }
+
     fun dismissStatus(titleKey: String) {
         if (activeJobs.containsKey(titleKey)) return
         _states.update { it - titleKey }
-    }
-
-    private suspend fun resolveEpisodeStream(
-        sourceId: Long,
-        episodeUrl: String,
-        preferredServer: String,
-        preferredQuality: String?,
-        preferredResolution: Int,
-        preferredDub: String?,
-    ): StreamOption? {
-        var collected = emptyList<StreamOption>()
-        var exactMatch: StreamOption? = null
-
-        withTimeoutOrNull(PER_EPISODE_TIMEOUT_MS) {
-            try {
-                repository.streamBatchesFlow(sourceId, episodeUrl).collect { result ->
-                    result.onSuccess { batch ->
-                        if (batch.streams.isNotEmpty()) {
-                            collected = batch.streams
-                            val exact = batch.streams.firstOrNull { candidate ->
-                                candidate.url.isNotBlank() && isExactBatchStreamMatch(
-                                    stream = candidate,
-                                    preferredServer = preferredServer,
-                                    preferredQuality = preferredQuality,
-                                    preferredResolution = preferredResolution,
-                                    preferredDub = preferredDub,
-                                )
-                            }
-                            if (exact != null) {
-                                exactMatch = exact
-                                throw ExactMatchFound
-                            }
-                        }
-                    }
-                }
-            } catch (_: ExactMatchFound) {
-                // Short-circuited as soon as the preferred server & exact quality arrived.
-            }
-        }
-
-        return exactMatch ?: pickBatchDownloadStream(
-            streams = collected,
-            preferredServer = preferredServer,
-            preferredQuality = preferredQuality,
-            preferredResolution = preferredResolution,
-            preferredDub = preferredDub,
-        )
     }
 
     private fun update(key: String, transform: (BatchDownloadState) -> BatchDownloadState) {
@@ -332,11 +283,5 @@ class BatchDownloadCoordinator(
             val current = map[key] ?: BatchDownloadState()
             map + (key to transform(current))
         }
-    }
-
-    private object ExactMatchFound : CancellationException("Exact batch stream match found")
-
-    companion object {
-        private const val PER_EPISODE_TIMEOUT_MS = 30_000L
     }
 }

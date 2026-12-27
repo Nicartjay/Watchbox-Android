@@ -1,7 +1,10 @@
 package space.nicart.watchbox.download
 
 import android.content.Context
-import androidx.media3.common.MediaItem
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
@@ -9,10 +12,10 @@ import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.Requirements
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,44 +24,54 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.sync.Semaphore
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.withTimeoutOrNull
+import space.nicart.watchbox.R
+import space.nicart.watchbox.data.local.DOWNLOAD_CONCURRENCY_MAX
+import space.nicart.watchbox.data.local.DOWNLOAD_CONCURRENCY_MIN
 import space.nicart.watchbox.data.local.DownloadEntry
 import space.nicart.watchbox.data.local.DownloadState
 import space.nicart.watchbox.data.local.DownloadedSubtitle
 import space.nicart.watchbox.data.local.OfflineDetail
 import space.nicart.watchbox.data.local.WatchBoxStore
+import space.nicart.watchbox.data.remote.SubtitleQuery
+import space.nicart.watchbox.data.remote.SubtitleResult
 import space.nicart.watchbox.domain.AnimeDetail
 import space.nicart.watchbox.domain.AnimeRepository
 import space.nicart.watchbox.domain.EpisodeEntry
 import space.nicart.watchbox.domain.StreamOption
-import space.nicart.watchbox.domain.SubtitleRepository
-import java.io.File
 import space.nicart.watchbox.domain.SubtitleOption
-import space.nicart.watchbox.data.remote.SubtitleResult
-import space.nicart.watchbox.R
+import space.nicart.watchbox.domain.SubtitleRepository
+import space.nicart.watchbox.ui.download.isExactBatchStreamMatch
+import space.nicart.watchbox.ui.download.pickBatchDownloadStream
+import space.nicart.watchbox.ui.download.rankBatchDownloadStreams
+import space.nicart.watchbox.ui.player.facets
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The app's handle on downloading.
+ * The app's single handle on downloading.
  *
- * Sits between the UI and two stores that both hold part of the truth: Media3's own index
- * knows the bytes, and the registry knows what the download *is* - which title, which
- * episode, which quality was asked for. Neither can be derived from the other, so this keeps
- * them in step and hands the UI one merged view.
- *
- * Live byte progress is exposed from memory rather than persisted. It changes several times a
- * second, and every registry write rewrites the whole preferences blob and re-emits to every
- * collector in the app; persisting progress would make downloading the most expensive thing
- * in the process.
+ * Coordinates both engines behind one unified FIFO/priority scheduler and concurrency cap:
+ *  * Resumable HLS segment downloads ([HlsSegmentDownloader]) with pause/resume across sessions,
+ *    mid-transfer URL refresh, live Wi-Fi monitoring, and fast local remuxing.
+ *  * Fallback direct FFmpeg remuxing ([FfmpegDownloader]) for DASH, extension-hosted localhost
+ *    proxies, and exotic HLS manifests.
+ *  * Media3 [DownloadManager] for progressive direct files.
  */
 @UnstableApi
 class DownloadController(
@@ -69,19 +82,35 @@ class DownloadController(
     private val storage: DownloadStorage,
     private val resolver: DownloadStreamResolver,
     private val repository: AnimeRepository,
-    /**
-     * Online subtitles, for downloads that should work with no network at all.
-     *
-     * Nullable so the engine can be built without it - a download with no subtitle is a
-     * working download, and the search is the one part of this that depends on a third-party
-     * service being reachable.
-     */
     private val subtitleRepository: SubtitleRepository? = null,
+    private val hlsDownloader: HlsSegmentDownloader = HlsSegmentDownloader(ffmpeg),
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ready = CompletableDeferred<Unit>()
-    private val remuxJobs = ConcurrentHashMap<String, Job>()
+    private val queueMutex = Mutex()
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val pendingStreams = ConcurrentHashMap<String, PendingStreamContext>()
+    private val pausedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val wifiPausedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val retryingKeys = ConcurrentHashMap.newKeySet<String>()
+    private val failedServersByKey = ConcurrentHashMap<String, MutableSet<String>>()
+    private val progressLastEmitMs = ConcurrentHashMap<String, Long>()
+    private val media3SpeedEstimators = ConcurrentHashMap<String, ProgressiveSpeedTracker>()
+
+    private val maxConcurrent = AtomicInteger(1)
+    private val wifiOnlyFlag = AtomicBoolean(true)
+    private val networkCallbackRegistered = AtomicBoolean(false)
+
+    /** Hooks wired by AppContainer so deleting shows/clearing all also stops batch coordinators. */
+    var onCancelTitleBatch: ((String) -> Unit)? = null
+    var onCancelAllBatches: (() -> Unit)? = null
+
+    private data class PendingStreamContext(
+        val stream: StreamOption,
+        val subtitle: SubtitleResult?,
+        val queuedAtNanos: Long,
+    )
 
     private val shortReelsQueue: ShortReelsDownloadQueue by lazy {
         ShortReelsDownloadQueue(
@@ -121,8 +150,6 @@ class DownloadController(
                     episode = episode,
                     stream = stream,
                 )
-                // Once registration starts, let that episode finish joining the engine queue.
-                // Stopping a batch cancels the remaining episodes, not this already-added one.
                 withContext(NonCancellable) { registration.await() }
             },
             onIdle = { stopFfmpegServiceIfIdle() },
@@ -145,12 +172,13 @@ class DownloadController(
     /** Live progress by [DownloadEntry.key]. Empty for anything not currently running. */
     val progress: StateFlow<Map<String, DownloadProgress>> = _progress.asStateFlow()
 
+    @Volatile
+    private var started = false
+    private var media3Keys: Set<String> = emptySet()
+
     /**
-     * Starts listening to the engine and brings the registry back in line with disk.
-     *
-     * Called once the first time downloads are used rather than at startup: touching the
-     * manager opens a database and scans the cache index, and most sessions never download
-     * anything.
+     * Starts listening to the engine, reconciles disk state, installs the Wi-Fi network monitor,
+     * and pumps any queued downloads.
      */
     @Synchronized
     fun start() {
@@ -160,82 +188,90 @@ class DownloadController(
         scope.launch {
             try {
                 val settings = store.currentSettings()
+                maxConcurrent.set(
+                    settings.downloadConcurrency.coerceIn(
+                        DOWNLOAD_CONCURRENCY_MIN,
+                        DOWNLOAD_CONCURRENCY_MAX,
+                    ),
+                )
+                wifiOnlyFlag.set(settings.downloadWifiOnly)
                 engine.useVolume(settings.downloadVolume)
-                engine.useConcurrency(settings.downloadConcurrency)
-                val manager = engine.manager()
-                manager.addListener(listener)
+                engine.useConcurrency(maxConcurrent.get())
+                engine.addListener(listener)
+                engine.manager()
                 applyRequirements(settings.downloadWifiOnly)
+                registerNetworkMonitor()
                 reconcile()
                 ready.complete(Unit)
-                pollProgress(manager)
+                pumpQueue()
+                pollProgress()
             } catch (error: Exception) {
                 ready.completeExceptionally(error)
                 android.util.Log.e(TAG, "Could not initialize downloads", error)
-                return@launch
             }
         }
     }
 
     /**
-     * Polls the running downloads for their byte counts.
-     *
-     * Necessary because `onDownloadChanged` fires on a *state* transition - queued to
-     * downloading, downloading to complete - and not as bytes arrive. Listening alone
-     * therefore reports 0% and then 100%, which is why the notification appeared to work
-     * while the app's own UI did not: `DownloadNotificationHelper` polls
-     * `getCurrentDownloads()` on its own timer, and nothing here did.
-     *
-     * Runs only while something is actually downloading, and drops to a sleep otherwise, so an
-     * idle app is not waking up twice a second to ask about nothing.
+     * Ensures volume, concurrency, listener, and resolver state are initialized synchronously
+     * when Android starts [MediaDownloadService] cold in the background via PlatformScheduler.
      */
-    private suspend fun pollProgress(manager: DownloadManager) {
-        while (true) {
-            val active = manager.currentDownloads
+    fun ensureInitializedSync() {
+        start()
+        runBlocking {
+            withTimeoutOrNull(5_000L) { ready.await() }
+        }
+    }
 
-            // Merged into whatever is already there, never assigned over it.
-            //
-            // Two things write this map: this poller for Media3's queue, and the ffmpeg
-            // downloader for its own sessions. Replacing the map wholesale removed every ffmpeg
-            // entry twice a second, and its callback put them straight back - so a running
-            // remux flickered between its real size and nothing at all.
+    private suspend fun awaitReady() {
+        start()
+        runCatching { ready.await() }
+    }
+
+    private suspend fun pollProgress() {
+        while (true) {
+            val manager = engine.currentManagerOrNull()
+            val active = manager?.currentDownloads.orEmpty()
+
             val media3 = active.associate { download ->
-                download.request.id to DownloadProgress(
+                val key = download.request.id
+                val tracker = media3SpeedEstimators.getOrPut(key) { ProgressiveSpeedTracker() }
+                val total = download.contentLength.takeIf { it > 0 } ?: 0L
+                val (bps, eta) = tracker.sample(download.bytesDownloaded, total)
+                key to DownloadProgress(
                     percent = download.percentDownloaded.takeIf { it >= 0f } ?: 0f,
                     bytesDownloaded = download.bytesDownloaded,
-                    // Total is only knowable for a progressive file, where the server sends a
-                    // length. A segmented download has no total until it finishes, so this is
-                    // zero there and the UI shows a percentage instead of "x of y".
-                    totalBytes = download.contentLength.takeIf { it > 0 } ?: 0L,
+                    totalBytes = total,
+                    bytesPerSecond = bps,
+                    etaSeconds = eta,
                 )
             }
 
-            // Only this poller's own keys are dropped. An entry belonging to ffmpeg is left
-            // alone: the poller cannot see those downloads and so cannot know they have ended.
-            _progress.value = _progress.value
-                .filterKeys { it !in media3Keys || it in media3 }
-                .plus(media3)
+            // Clean up trackers for finished Media3 downloads
+            val staleTrackers = media3SpeedEstimators.keys - media3.keys
+            staleTrackers.forEach { media3SpeedEstimators.remove(it) }
 
+            val previousMedia3Keys = media3Keys
             media3Keys = media3.keys
 
-            delay(if (media3.isEmpty()) IDLE_POLL_MS else ACTIVE_POLL_MS)
+            _progress.update { current ->
+                current
+                    .filterKeys { it !in previousMedia3Keys || it in media3 }
+                    .plus(media3)
+            }
+
+            // Refresh foreground notification for in-process downloads while active.
+            if (activeJobs.isNotEmpty()) {
+                refreshInProcessNotification()
+            }
+
+            val hasAnyActive = media3.isNotEmpty() || activeJobs.isNotEmpty()
+            delay(if (hasAnyActive) ACTIVE_POLL_MS else IDLE_POLL_MS)
         }
     }
 
-    private var started = false
-
-    /**
-     * Keys the poller reported last time round.
-     *
-     * Kept so a finished Media3 download can be cleared without touching an ffmpeg entry, which
-     * this poller has no visibility of.
-     */
-    private var media3Keys: Set<String> = emptySet()
-
     /**
      * Queues [episode] for download at the quality [stream] names.
-     *
-     * The URL on [stream] is used for this attempt only. What is persisted is the label, so a
-     * resume hours later can re-resolve and match it - a signed URL is dead within minutes.
      */
     fun enqueue(
         sourceId: Long,
@@ -245,265 +281,1358 @@ class DownloadController(
         sourceName: String,
         episode: EpisodeEntry,
         stream: StreamOption,
-        /**
-         * A subtitle the viewer chose at download time, for a stream carrying none of its own.
-         *
-         * Null when the stream supplies its own tracks - those are saved instead - or when the
-         * offer was declined.
-         */
         subtitle: SubtitleResult? = null,
-        /**
-         * The title's page, cached so it can be opened with the network off.
-         *
-         * Optional because a download is still a download without it: the caller may not have
-         * a detail to hand, and failing the download over a page would be the wrong trade.
-         */
         detail: AnimeDetail? = null,
     ): Deferred<Unit> {
-        // Two engines, split by format rather than by preference.
-        //
-        // FFmpeg takes anything segmented - HLS, DASH - and anything served through a proxy
-        // inside the extension. Media3 keeps plain progressive files.
-        //
-        // That split is from evidence, not taste. Media3's segment downloader fetches each
-        // segment, key and variant playlist as a separate request through its own data source,
-        // and these CDNs answered 403 to every one of them however the headers were applied -
-        // while the same episodes played perfectly and the rest of this ecosystem downloads them
-        // without trouble using FFmpeg. FFmpeg resolves the manifest and pulls the whole graph
-        // itself in one session, which is the part that works.
-        //
-        // The cost is real: an ffmpeg session cannot pause and cannot resume after a restart, so
-        // an interrupted segmented download starts again. Progressive files keep both, which is
-        // why they stay on Media3 rather than everything moving across.
-        if (stream.isLocalProxy || stream.isHls || stream.isDash) {
-            detail?.let { scope.launch { cacheDetail(it) } }
-            return scope.async {
-                enqueueViaFfmpeg(sourceId, animeUrl, title, posterUrl, sourceName, episode, stream, subtitle)
-            }
-        }
-
+        start()
         detail?.let { scope.launch { cacheDetail(it) } }
 
         return scope.async {
-            val settings = store.currentSettings()
-            engine.useVolume(settings.downloadVolume)
+            awaitReady()
+            if (stream.isLocalProxy || stream.isHls || stream.isDash) {
+                enqueueInProcess(
+                    sourceId = sourceId,
+                    animeUrl = animeUrl,
+                    title = title,
+                    posterUrl = posterUrl,
+                    sourceName = sourceName,
+                    episode = episode,
+                    stream = stream,
+                    subtitle = subtitle,
+                )
+            } else {
+                enqueueMedia3(
+                    sourceId = sourceId,
+                    animeUrl = animeUrl,
+                    title = title,
+                    posterUrl = posterUrl,
+                    sourceName = sourceName,
+                    episode = episode,
+                    stream = stream,
+                    subtitle = subtitle,
+                )
+            }
+        }
+    }
+
+    /**
+     * Registers a multi-episode batch immediately with lazy per-episode stream resolution.
+     *
+     * The anchor episode uses [chosenStream] immediately; remaining episodes are queued as
+     * [DownloadState.QUEUED] carrying server/quality/dub preferences and resolve fresh URLs
+     * only when they enter an active download slot — eliminating double-resolution and URL
+     * expiry while waiting in queue.
+     */
+    suspend fun enqueueBatchLazy(
+        detail: AnimeDetail,
+        episodes: List<EpisodeEntry>,
+        anchorEpisodeUrl: String,
+        chosenStream: StreamOption,
+    ): BatchEnqueueResult {
+        awaitReady()
+        val uniqueEpisodes = episodes.distinctBy { it.url }
+        if (uniqueEpisodes.isEmpty()) return BatchEnqueueResult(0, 0, null)
+
+        val settings = store.currentSettings()
+        val volumeId = settings.downloadVolume ?: VOLUME_INTERNAL
+        val facets = chosenStream.facets
+        val preferredServer = facets.server
+        val preferredQuality = facets.quality.orEmpty()
+        val preferredResolution = chosenStream.resolution
+        val preferredDub = facets.dub.orEmpty()
+
+        // Cache offline detail artwork ONCE per batch rather than N times.
+        scope.launch { cacheDetail(detail) }
+
+        val now = System.currentTimeMillis()
+        var queued = 0
+        var skipped = 0
+        var error: String? = null
+        val media3ToStart = mutableListOf<Pair<DownloadEntry, StreamOption>>()
+
+        val existingList = store.currentDownloads()
+        val existingByKey = existingList.associateBy { it.key }
+        val newCount = uniqueEpisodes.count { ep ->
+            val key = "${detail.sourceId}::${detail.url}::${ep.url}"
+            key !in existingByKey
+        }
+        if (existingList.size + newCount > DownloadEntry.MAX_ENTRIES) {
+            return BatchEnqueueResult(
+                queued = 0,
+                skipped = 0,
+                error = "Download limit (${DownloadEntry.MAX_ENTRIES}) reached. Remove older downloads first.",
+            )
+        }
+
+        val entriesToAdd = mutableListOf<DownloadEntry>()
+        val isShortReels = repository.isShortReelsSource(detail.sourceId, detail.sourceName)
+        uniqueEpisodes.forEachIndexed { index, episode ->
+            val key = "${detail.sourceId}::${detail.url}::${episode.url}"
+            val existing = existingByKey[key]
+            if (existing != null && existing.state != DownloadState.FAILED) {
+                skipped++
+                return@forEachIndexed
+            }
+
+            val isAnchor = episode.url == anchorEpisodeUrl
+            val useMedia3ForAnchor = isAnchor &&
+                !chosenStream.isLocalProxy && !chosenStream.isHls && !chosenStream.isDash
 
             val entry = DownloadEntry(
-                sourceId = sourceId,
-                animeUrl = animeUrl,
+                sourceId = detail.sourceId,
+                animeUrl = detail.url,
                 episodeUrl = episode.url,
-                title = title,
+                title = detail.title,
                 episodeName = episode.name,
                 episodeNumber = episode.number,
-                posterUrl = posterUrl,
-                sourceName = sourceName,
-                streamLabel = stream.label,
-                // Both needed to play it back offline. An adaptive stream is reopened at the
-                // manifest URI it was downloaded from - its segments are keyed individually
-                // and listed inside that cached manifest - while a progressive file is found
-                // by the download's own key.
-                isAdaptive = stream.isHls || stream.isDash,
-                downloadUri = stream.url,
-                volumeId = settings.downloadVolume ?: VOLUME_INTERNAL,
+                posterUrl = detail.posterUrl,
+                sourceName = detail.sourceName,
+                streamLabel = chosenStream.label,
+                isAdaptive = false,
+                isRemuxed = !useMedia3ForAnchor,
+                isPausable = if (useMedia3ForAnchor) true else !chosenStream.isLocalProxy && !chosenStream.isDash,
+                preferredServer = preferredServer,
+                preferredQuality = preferredQuality,
+                preferredResolution = preferredResolution,
+                preferredDub = preferredDub,
+                downloadUri = if (useMedia3ForAnchor) chosenStream.url else "",
+                volumeId = volumeId,
                 state = DownloadState.QUEUED,
-                createdAt = System.currentTimeMillis(),
-            )
-            store.saveDownload(entry)
-            val shortReels = repository.isShortReelsSource(sourceId, sourceName)
-            if (shortReels) fetchSubtitles(entry, stream.subtitles, null, stream.headers)
-
-            // The engine needs to know which download it is working on before the first
-            // request, because the data source asks the resolver for headers rather than
-            // being handed them.
-            resolver.setActive(
-                key = entry.key,
-                sourceId = sourceId,
-                episodeUrl = episode.url,
-                streamLabel = stream.label,
-                // From the resolve that produced this stream, so the first request
-                // already carries the Referer these CDNs check for.
-                knownHeaders = stream.headers,
+                season = episode.season ?: -1,
+                imdbId = detail.imdbId,
+                tmdbId = detail.tmdbId,
+                isMovie = detail.isMovie,
+                autoFetchSubtitle = !isShortReels,
+                createdAt = now + index,
             )
 
-            val request = DownloadRequest.Builder(entry.key, android.net.Uri.parse(stream.url))
-                // Declared, not sniffed. A manifest handed to the progressive downloader is
-                // fetched as one opaque file - the segments it points at are never followed -
-                // so an HLS download would "succeed" as an unplayable playlist.
-                .setMimeType(
-                    when {
-                        stream.isHls -> MimeTypes.APPLICATION_M3U8
-                        stream.isDash -> MimeTypes.APPLICATION_MPD
-                        else -> null
-                    },
+            if (useMedia3ForAnchor) {
+                media3ToStart += entry to chosenStream
+            } else if (isAnchor) {
+                pendingStreams[key] = PendingStreamContext(
+                    stream = chosenStream,
+                    subtitle = null,
+                    queuedAtNanos = System.nanoTime(),
                 )
-                // Progressive only, because Media3 rejects a custom key on anything adaptive -
-                // "customCacheKey must be null for type: 2" and the download crashes.
-                //
-                // The two need different treatment anyway. A progressive file is one cache
-                // entry keyed by its URL, and since these URLs are signed and expire it needs a
-                // stable key or the bytes become unfindable. An adaptive stream is a manifest
-                // plus hundreds of segments, each already keyed by its own URL and listed
-                // inside the cached manifest - so it is found by reopening the same manifest
-                // URI, which Media3 records in its own index and playback reads back.
-                .apply {
-                    if (!stream.isHls && !stream.isDash) setCustomCacheKey(entry.key)
+            }
+            entriesToAdd += entry
+            queued++
+        }
+
+        if (entriesToAdd.isNotEmpty()) {
+            val addedKeys = entriesToAdd.mapTo(HashSet()) { it.key }
+            store.updateDownloads { current ->
+                buildList {
+                    addAll(entriesToAdd)
+                    addAll(current.filterNot { it.key in addedKeys })
                 }
-                .build()
+            }
+        }
+
+        // Start any progressive anchor through Media3 immediately.
+        media3ToStart.forEach { (entry, stream) ->
+            dispatchMedia3Request(entry, stream, subtitle = null)
+        }
+
+        pumpQueue()
+        return BatchEnqueueResult(queued = queued, skipped = skipped, error = error)
+    }
+
+    data class BatchEnqueueResult(
+        val queued: Int,
+        val skipped: Int,
+        val error: String?,
+    )
+
+    private suspend fun enqueueMedia3(
+        sourceId: Long,
+        animeUrl: String,
+        title: String,
+        posterUrl: String?,
+        sourceName: String,
+        episode: EpisodeEntry,
+        stream: StreamOption,
+        subtitle: SubtitleResult?,
+    ) {
+        val settings = store.currentSettings()
+        engine.useVolume(settings.downloadVolume)
+
+        val entry = DownloadEntry(
+            sourceId = sourceId,
+            animeUrl = animeUrl,
+            episodeUrl = episode.url,
+            title = title,
+            episodeName = episode.name,
+            episodeNumber = episode.number,
+            posterUrl = posterUrl,
+            sourceName = sourceName,
+            streamLabel = stream.label,
+            isAdaptive = stream.isHls || stream.isDash,
+            isRemuxed = false,
+            isPausable = true,
+            downloadUri = stream.url,
+            volumeId = settings.downloadVolume ?: VOLUME_INTERNAL,
+            state = DownloadState.QUEUED,
+            createdAt = System.currentTimeMillis(),
+        )
+        store.saveDownload(entry)
+        dispatchMedia3Request(entry, stream, subtitle)
+    }
+
+    private suspend fun dispatchMedia3Request(
+        entry: DownloadEntry,
+        stream: StreamOption,
+        subtitle: SubtitleResult?,
+    ) {
+        val shortReels = repository.isShortReelsSource(entry.sourceId, entry.sourceName)
+        if (shortReels) fetchSubtitles(entry, stream.subtitles, null, stream.headers)
+
+        resolver.setActive(
+            key = entry.key,
+            sourceId = entry.sourceId,
+            episodeUrl = entry.episodeUrl,
+            streamLabel = stream.label,
+            knownHeaders = stream.headers,
+        )
+
+        val request = DownloadRequest.Builder(entry.key, android.net.Uri.parse(stream.url))
+            .setMimeType(
+                when {
+                    stream.isHls -> MimeTypes.APPLICATION_M3U8
+                    stream.isDash -> MimeTypes.APPLICATION_MPD
+                    else -> null
+                },
+            )
+            .apply {
+                if (!stream.isHls && !stream.isDash) setCustomCacheKey(entry.key)
+            }
+            .build()
+
+        withContext(Dispatchers.Main) {
+            DownloadService.sendAddDownload(
+                context,
+                MediaDownloadService::class.java,
+                request,
+                /* foreground = */ false,
+            )
+        }
+
+        if (!shortReels) fetchSubtitles(entry, stream.subtitles, subtitle, stream.headers)
+    }
+
+    private suspend fun enqueueInProcess(
+        sourceId: Long,
+        animeUrl: String,
+        title: String,
+        posterUrl: String?,
+        sourceName: String,
+        episode: EpisodeEntry,
+        stream: StreamOption,
+        subtitle: SubtitleResult?,
+    ) {
+        val settings = store.currentSettings()
+        val volumeId = settings.downloadVolume ?: VOLUME_INTERNAL
+        val key = "$sourceId::$animeUrl::${episode.url}"
+        if (activeJobs[key]?.isActive == true) return
+
+        val pausable = stream.isHls && !stream.isLocalProxy && stream.audioTracks.isEmpty()
+        val facets = stream.facets
+        val entry = DownloadEntry(
+            sourceId = sourceId,
+            animeUrl = animeUrl,
+            episodeUrl = episode.url,
+            title = title,
+            episodeName = episode.name,
+            episodeNumber = episode.number,
+            posterUrl = posterUrl,
+            sourceName = sourceName,
+            streamLabel = stream.label,
+            isRemuxed = true,
+            isPausable = pausable,
+            preferredServer = facets.server,
+            preferredQuality = facets.quality.orEmpty(),
+            preferredResolution = stream.resolution,
+            preferredDub = facets.dub.orEmpty(),
+            volumeId = volumeId,
+            state = DownloadState.QUEUED,
+            createdAt = System.currentTimeMillis(),
+        )
+        pendingStreams[key] = PendingStreamContext(
+            stream = stream,
+            subtitle = subtitle,
+            queuedAtNanos = System.nanoTime(),
+        )
+        store.saveDownload(entry)
+        pumpQueue()
+    }
+
+    /**
+     * Unified queue pump: schedules queued in-process downloads up to [maxConcurrent] taking
+     * active Media3 transfers into account.
+     */
+    private suspend fun pumpQueue() = queueMutex.withLock {
+        val entries = store.currentDownloads()
+        val candidates = entries
+            .filter { it.isRemuxed && it.state == DownloadState.QUEUED && activeJobs[it.key]?.isActive != true }
+            .sortedWith(
+                compareByDescending<DownloadEntry> { it.priority }
+                    .thenBy { it.createdAt },
+            )
+        if (candidates.isEmpty()) return@withLock
+
+        val wifiOnly = wifiOnlyFlag.get()
+        val metered = isMetered()
+
+        val media3Active = engine.currentManagerOrNull()
+            ?.currentDownloads
+            ?.count { it.state == Download.STATE_DOWNLOADING }
+            ?: 0
+
+        var runningCount = activeJobs.values.count { it.isActive } + media3Active
+        val limit = maxConcurrent.get().coerceAtLeast(1)
+
+        for (entry in candidates) {
+            val pending = pendingStreams[entry.key]
+            val isImmediateProxy = pending?.stream?.isLocalProxy == true
+
+            if (wifiOnly && metered) {
+                // Keep queued items paused waiting for Wi-Fi so they auto-resume when Wi-Fi returns.
+                store.updateDownload(entry.key) { current ->
+                    if (current.state == DownloadState.QUEUED) {
+                        current.copy(
+                            state = DownloadState.PAUSED,
+                            pauseReason = PAUSE_REASON_WIFI,
+                            errorMessage = context.getString(R.string.download_waiting_wifi),
+                        )
+                    } else {
+                        current
+                    }
+                }
+                continue
+            }
+
+            if (!isImmediateProxy && runningCount >= limit) {
+                continue
+            }
+
+            launchInProcessJob(entry)
+            if (!isImmediateProxy) runningCount++
+        }
+    }
+
+    private fun launchInProcessJob(initialEntry: DownloadEntry) {
+        val key = initialEntry.key
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var currentEntry = initialEntry
+            val volumeId = currentEntry.volumeId.ifBlank { VOLUME_INTERNAL }
+            try {
+                currentCoroutineContext().ensureActive()
+                val latestEntry = entryFor(key) ?: return@launch
+                if (latestEntry.state != DownloadState.QUEUED && latestEntry.state != DownloadState.DOWNLOADING) {
+                    return@launch
+                }
+                currentEntry = latestEntry
+
+                if (wifiOnlyFlag.get() && isMetered()) {
+                    store.updateDownload(key) {
+                        it.copy(
+                            state = DownloadState.PAUSED,
+                            pauseReason = PAUSE_REASON_WIFI,
+                            errorMessage = context.getString(R.string.download_waiting_wifi),
+                        )
+                    }
+                    return@launch
+                }
+
+                if (!storage.isVolumeAvailable(volumeId)) {
+                    store.updateDownload(key) {
+                        it.copy(
+                            state = DownloadState.FAILED,
+                            errorMessage = "Download storage is unavailable.",
+                        )
+                    }
+                    return@launch
+                }
+
+                // Mark DOWNLOADING immediately so UI shows active progress during resolution.
+                store.updateDownload(key) {
+                    it.copy(
+                        state = DownloadState.DOWNLOADING,
+                        pauseReason = "",
+                        errorMessage = "",
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    FfmpegDownloadService.start(context, currentEntry.title)
+                }
+
+                // Build an ordered list of server candidates so if the preferred server's link is
+                // dead/broken during download, batch items automatically fail over to the next
+                // server with the exact same quality.
+                val pending = pendingStreams.remove(key)
+                val waitedMs = pending?.let { (System.nanoTime() - it.queuedAtNanos) / 1_000_000L }
+                    ?: Long.MAX_VALUE
+                val initialCandidates: List<StreamOption> = if (
+                    pending != null && (pending.stream.isLocalProxy || waitedMs <= STREAM_FRESHNESS_MS)
+                ) {
+                    listOf(pending.stream)
+                } else {
+                    resolveRankedCandidatesForEntry(currentEntry)
+                }
+
+                if (initialCandidates.isEmpty()) {
+                    store.updateDownload(key) {
+                        it.copy(
+                            state = DownloadState.FAILED,
+                            errorMessage = "No downloadable stream available.",
+                        )
+                    }
+                    return@launch
+                }
+                currentCoroutineContext().ensureActive()
+
+                val target = storage.remuxFile(volumeId, key)
+                val shortReels = repository.isShortReelsSource(currentEntry.sourceId, currentEntry.sourceName)
+                val chosenSubtitle = pending?.subtitle
+                val canFailover = currentEntry.hasBatchPreferences()
+
+                val triedServers = LinkedHashSet<String>()
+                var candidateQueue = ArrayDeque(initialCandidates)
+                var fetchedAllBackups = initialCandidates.size > 1 || !canFailover
+                var attempts = 0
+                var lastFailureMessage = "Stream download failed."
+
+                while (attempts < MAX_SERVER_FAILOVER_ATTEMPTS) {
+                    currentCoroutineContext().ensureActive()
+                    if (candidateQueue.isEmpty()) {
+                        if (!fetchedAllBackups && canFailover) {
+                            fetchedAllBackups = true
+                            val backups = resolveRankedCandidatesForEntry(
+                                entry = currentEntry,
+                                excludedServers = triedServers,
+                                waitForAllServers = true,
+                            )
+                            candidateQueue.addAll(backups)
+                        }
+                        if (candidateQueue.isEmpty()) break
+                    }
+
+                    val actual = candidateQueue.removeFirst()
+                    val serverKey = actual.facets.server.lowercase()
+                    if (serverKey.isNotBlank() && !triedServers.add(serverKey)) {
+                        continue
+                    }
+                    attempts++
+
+                    // If a resolved candidate is progressive (not HLS/DASH/proxy), hand it off to
+                    // Media3 cleanly; Media3's listener also handles same-quality failover on failure.
+                    if (!actual.isLocalProxy && !actual.isHls && !actual.isDash) {
+                        failedServersByKey.getOrPut(key) { ConcurrentHashMap.newKeySet() }.addAll(triedServers)
+                        val updated = store.updateDownload(key) {
+                            it.copy(
+                                streamLabel = actual.label,
+                                isRemuxed = false,
+                                isPausable = true,
+                                isAdaptive = false,
+                                downloadUri = actual.url,
+                                state = DownloadState.QUEUED,
+                                errorMessage = "",
+                            )
+                        } ?: return@launch
+                        dispatchMedia3Request(updated, actual, chosenSubtitle)
+                        return@launch
+                    }
+
+                    val canUseHlsSegments = actual.isHls && !actual.isLocalProxy && actual.audioTracks.isEmpty()
+                    val updated = store.updateDownload(key) {
+                        it.copy(
+                            streamLabel = actual.label,
+                            isRemuxed = true,
+                            isPausable = canUseHlsSegments,
+                            state = DownloadState.DOWNLOADING,
+                            errorMessage = "",
+                        )
+                    } ?: return@launch
+                    currentEntry = updated
+
+                    if (canUseHlsSegments) {
+                        val stagingDir = storage.hlsStagingDir(volumeId, key)
+                        val hlsResult = hlsDownloader.download(
+                            key = key,
+                            stream = actual,
+                            stagingDir = stagingDir,
+                            target = target,
+                            preferredResolution = currentEntry.preferredResolution.takeIf { it > 0 }
+                                ?: actual.resolution,
+                            shouldPauseForWifi = { wifiOnlyFlag.get() && isMetered() },
+                            reResolve = { resolveFreshForEntry(currentEntry) },
+                            onProgress = { sample ->
+                                emitThrottledProgress(
+                                    key = key,
+                                    progress = DownloadProgress(
+                                        percent = sample.percent,
+                                        bytesDownloaded = sample.bytesDownloaded,
+                                        bytesPerSecond = sample.bytesPerSecond,
+                                        etaSeconds = sample.etaSeconds,
+                                    ),
+                                )
+                            },
+                        )
+
+                        when (hlsResult) {
+                            HlsSegmentDownloader.Result.Completed -> {
+                                failedServersByKey.remove(key)
+                                finishRemuxSuccess(currentEntry, target, actual, chosenSubtitle, shortReels)
+                                return@launch
+                            }
+
+                            HlsSegmentDownloader.Result.PausedForWifi -> {
+                                val stagedBytes = storage.hlsStagingBytes(volumeId, key)
+                                store.updateDownload(key) {
+                                    it.copy(
+                                        state = DownloadState.PAUSED,
+                                        pauseReason = PAUSE_REASON_WIFI,
+                                        sizeBytes = stagedBytes,
+                                        errorMessage = context.getString(R.string.download_waiting_wifi),
+                                    )
+                                }
+                                return@launch
+                            }
+
+                            is HlsSegmentDownloader.Result.Failed -> {
+                                lastFailureMessage = hlsResult.message
+                                val hasMore = canFailover &&
+                                    attempts < MAX_SERVER_FAILOVER_ATTEMPTS &&
+                                    (candidateQueue.isNotEmpty() || !fetchedAllBackups)
+                                if (hasMore) {
+                                    android.util.Log.i(
+                                        TAG,
+                                        "Server failover for $key: ${actual.label} failed (${hlsResult.message}), trying next server",
+                                    )
+                                    // Clear staged segments from the broken server before switching mirrors.
+                                    storage.deleteHlsStaging(volumeId, key)
+                                    runCatching { target.delete() }
+                                    continue
+                                }
+                                // Final failure: keep staged segments on disk so manual Retry resumes.
+                                val stagedBytes = storage.hlsStagingBytes(volumeId, key)
+                                store.updateDownload(key) {
+                                    it.copy(
+                                        state = DownloadState.FAILED,
+                                        sizeBytes = stagedBytes,
+                                        errorMessage = hlsResult.message,
+                                    )
+                                }
+                                return@launch
+                            }
+
+                            is HlsSegmentDownloader.Result.FallbackToFfmpeg -> {
+                                android.util.Log.i(TAG, "HLS fallback to FFmpeg for $key: ${hlsResult.reason}")
+                                storage.deleteHlsStaging(volumeId, key)
+                                store.updateDownload(key) { it.copy(isPausable = false) }
+                            }
+                        }
+                    }
+
+                    // Direct FFmpeg path (DASH, local proxy, external audio tracks, or HLS fallback)
+                    val media = if (shortReels) actual.copy(subtitles = emptyList()) else actual
+                    val speedTracker = ProgressiveSpeedTracker()
+                    val ok = ffmpeg.download(key, media, target) { written, percent ->
+                        val (bps, _) = speedTracker.sample(written, 0L)
+                        emitThrottledProgress(
+                            key = key,
+                            progress = DownloadProgress(
+                                percent = percent,
+                                bytesDownloaded = written,
+                                bytesPerSecond = bps,
+                            ),
+                        )
+                    }
+                    currentCoroutineContext().ensureActive()
+
+                    if (ok) {
+                        failedServersByKey.remove(key)
+                        finishRemuxSuccess(currentEntry, target, actual, chosenSubtitle, shortReels)
+                        return@launch
+                    }
+
+                    lastFailureMessage = "Stream download failed."
+                    val hasMore = canFailover &&
+                        attempts < MAX_SERVER_FAILOVER_ATTEMPTS &&
+                        (candidateQueue.isNotEmpty() || !fetchedAllBackups)
+                    if (hasMore) {
+                        android.util.Log.i(
+                            TAG,
+                            "Server failover for $key: ${actual.label} FFmpeg failed, trying next server",
+                        )
+                        runCatching { target.delete() }
+                        continue
+                    }
+                    break
+                }
+
+                store.updateDownload(key) {
+                    it.copy(
+                        state = DownloadState.FAILED,
+                        errorMessage = lastFailureMessage,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                val userPaused = pausedKeys.remove(key)
+                val wifiPaused = wifiPausedKeys.remove(key)
+                if (userPaused || wifiPaused) {
+                    withContext(NonCancellable) {
+                        val stagedBytes = storage.hlsStagingBytes(volumeId, key)
+                        store.updateDownload(key) {
+                            it.copy(
+                                state = DownloadState.PAUSED,
+                                pauseReason = if (wifiPaused) PAUSE_REASON_WIFI else PAUSE_REASON_USER,
+                                sizeBytes = stagedBytes.takeIf { b -> b > 0L } ?: it.sizeBytes,
+                                errorMessage = if (wifiPaused) {
+                                    context.getString(R.string.download_waiting_wifi)
+                                } else {
+                                    ""
+                                },
+                            )
+                        }
+                    }
+                }
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "in-process download failed: $key", error)
+                val stagedBytes = storage.hlsStagingBytes(volumeId, key)
+                store.updateDownload(key) {
+                    it.copy(
+                        state = DownloadState.FAILED,
+                        sizeBytes = stagedBytes.takeIf { b -> b > 0L } ?: it.sizeBytes,
+                        errorMessage = error.message ?: "Download failed.",
+                    )
+                }
+            } finally {
+                progressLastEmitMs.remove(key)
+                _progress.update { it - key }
+                currentCoroutineContext()[Job]?.let { activeJobs.remove(key, it) }
+                withContext(NonCancellable) {
+                    pumpQueue()
+                    stopFfmpegServiceIfIdle()
+                }
+            }
+        }
+
+        if (activeJobs.putIfAbsent(key, job) != null) {
+            job.cancel()
+            return
+        }
+        job.start()
+    }
+
+    private suspend fun finishRemuxSuccess(
+        entry: DownloadEntry,
+        target: File,
+        stream: StreamOption,
+        chosenSubtitle: SubtitleResult?,
+        shortReels: Boolean,
+    ) {
+        val completed = store.updateDownload(entry.key) { latest ->
+            latest.copy(
+                state = DownloadState.COMPLETED,
+                sizeBytes = target.length(),
+                downloadUri = target.toURI().toString(),
+                completedAt = System.currentTimeMillis(),
+                pauseReason = "",
+                errorMessage = "",
+            )
+        } ?: return
+
+        // Save sidecar or user-chosen subtitles safely without risking video failure.
+        // For batch downloads with no included sidecar or embedded subtitles, automatically
+        // fetch the highest-downloaded online subtitle in the user's preferred language.
+        if (shortReels) {
+            fetchSubtitles(completed, stream.subtitles, null, stream.headers)
+        } else {
+            val sidecar = if (completed.isPausable) stream.subtitles else emptyList()
+            val hasEmbedded = hasEmbeddedSubtitleTrack(target)
+            fetchSubtitles(
+                entry = completed,
+                sourceTracks = sidecar,
+                chosen = chosenSubtitle,
+                streamHeaders = stream.headers,
+                hasEmbeddedSubtitles = hasEmbedded,
+            )
+        }
+    }
+
+    private fun DownloadEntry.hasBatchPreferences(): Boolean =
+        preferredServer.isNotBlank() || preferredQuality.isNotBlank() || preferredResolution > 0
+
+    private suspend fun resolveFreshForEntry(entry: DownloadEntry): StreamOption? =
+        resolveRankedCandidatesForEntry(entry).firstOrNull()
+
+    private suspend fun resolveRankedCandidatesForEntry(
+        entry: DownloadEntry,
+        excludedServers: Set<String> = emptySet(),
+        waitForAllServers: Boolean = false,
+    ): List<StreamOption> {
+        if (entry.hasBatchPreferences()) {
+            var collected = emptyList<StreamOption>()
+            var exactMatch: StreamOption? = null
+
+            withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+                try {
+                    repository.streamBatchesFlow(entry.sourceId, entry.episodeUrl).collect { result ->
+                        result.onSuccess { batch ->
+                            if (batch.streams.isNotEmpty()) {
+                                collected = batch.streams
+                                if (!waitForAllServers && excludedServers.isEmpty()) {
+                                    val exact = batch.streams.firstOrNull { candidate ->
+                                        candidate.url.isNotBlank() && isExactBatchStreamMatch(
+                                            stream = candidate,
+                                            preferredServer = entry.preferredServer,
+                                            preferredQuality = entry.preferredQuality.takeIf { it.isNotBlank() },
+                                            preferredResolution = entry.preferredResolution,
+                                            preferredDub = entry.preferredDub.takeIf { it.isNotBlank() },
+                                        )
+                                    }
+                                    if (exact != null) {
+                                        exactMatch = exact
+                                        throw ExactMatchShortCircuit
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (_: ExactMatchShortCircuit) {
+                    // Short-circuited on exact preferred match.
+                }
+            }
+
+            val ranked = rankBatchDownloadStreams(
+                streams = collected,
+                preferredServer = entry.preferredServer,
+                preferredQuality = entry.preferredQuality.takeIf { it.isNotBlank() },
+                preferredResolution = entry.preferredResolution,
+                preferredDub = entry.preferredDub.takeIf { it.isNotBlank() },
+                excludedServers = excludedServers,
+            )
+            return if (exactMatch != null) {
+                (listOf(exactMatch!!) + ranked.filterNot { it.url == exactMatch!!.url })
+            } else {
+                ranked
+            }
+        }
+
+        val streams = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+            repository.streams(entry.sourceId, entry.episodeUrl).getOrNull()
+        }.orEmpty()
+        val picked = matchLabel(streams, entry.streamLabel)
+        return listOfNotNull(picked)
+    }
+
+    private object ExactMatchShortCircuit : CancellationException("Exact match found")
+
+    private fun emitThrottledProgress(key: String, progress: DownloadProgress) {
+        val now = System.currentTimeMillis()
+        val last = progressLastEmitMs[key] ?: 0L
+        val isBoundary = progress.percent <= 0f || progress.percent >= 97f
+        if (!isBoundary && now - last < PROGRESS_THROTTLE_MS) return
+        progressLastEmitMs[key] = now
+        _progress.update { it + (key to progress) }
+    }
+
+    // ------------------------------------------------------------ pause / resume / queue controls
+
+    fun pause(key: String) {
+        scope.launch {
+            awaitReady()
+            val entry = entryFor(key) ?: return@launch
+            if (entry.isComplete || entry.state == DownloadState.PAUSED) return@launch
+
+            if (entry.isRemuxed) {
+                // Any QUEUED download can always be paused; active downloads can pause if isPausable.
+                if (entry.state == DownloadState.DOWNLOADING && !entry.isPausable) {
+                    android.util.Log.i(TAG, "pause refused for non-pausable FFmpeg download $key")
+                    return@launch
+                }
+                pausedKeys.add(key)
+                activeJobs[key]?.cancelAndJoin()
+                val stagedBytes = storage.hlsStagingBytes(entry.volumeId, key)
+                store.updateDownload(key) {
+                    it.copy(
+                        state = DownloadState.PAUSED,
+                        pauseReason = PAUSE_REASON_USER,
+                        sizeBytes = stagedBytes.takeIf { b -> b > 0L } ?: it.sizeBytes,
+                        errorMessage = "",
+                    )
+                }
+                pumpQueue()
+                return@launch
+            }
 
             withContext(Dispatchers.Main) {
-                DownloadService.sendAddDownload(
+                DownloadService.sendSetStopReason(
                     context,
                     MediaDownloadService::class.java,
-                    request,
+                    key,
+                    STOP_REASON_USER,
                     /* foreground = */ false,
                 )
             }
-
-            // After the video is queued, not before. A subtitle is a courtesy; failing to find
-            // one must not stop the download the user actually asked for, and the search is a
-            // network round-trip that would otherwise delay it.
-            //
-            // The stream's own tracks are passed in because the choice between them and an
-            // online search is made from what this particular stream offers.
-            if (!shortReels) fetchSubtitles(entry, stream.subtitles, subtitle, stream.headers)
+            store.updateDownload(key) {
+                it.copy(state = DownloadState.PAUSED, pauseReason = PAUSE_REASON_USER)
+            }
         }
     }
 
-    /**
-     * Fetches a subtitle in the preferred language for a queued download.
-     *
-     * Best-effort throughout. No match, no IMDb or TMDB id to search with, a provider that is
-     * down - each ends with the download having no external subtitle, which is the same
-     * position as before this ran. Source-embedded tracks are unaffected: they travel inside
-     * the media and need no help.
-     *
-     * The file is written beside the video rather than into the subtitle cache, which is
-     * emptied at every episode change and would take an offline copy with it.
-     */
-    private suspend fun fetchSubtitles(
-        entry: DownloadEntry,
-        sourceTracks: List<SubtitleOption>,
-        chosen: SubtitleResult?,
-        streamHeaders: Map<String, String> = emptyMap(),
-    ) {
-        val subtitles = subtitleRepository ?: return
+    fun resume(key: String) {
+        scope.launch {
+            awaitReady()
+            failedServersByKey.remove(key)
+            val entry = entryFor(key) ?: return@launch
+            if (entry.isComplete) return@launch
 
-        // The source's own tracks first, and they were being lost entirely: an extension hands
-        // these over as sidecar URLs, the player shows them, and nothing saved them - so a
-        // downloaded episode arrived with no subtitles even where the source had supplied
-        // several. They are also the better file when present, being cut for this exact release
-        // rather than matched by title and episode.
-        val saved = saveSourceTracks(entry, sourceTracks, streamHeaders)
-        if (saved.isNotEmpty()) {
-            appendSubtitles(entry.key, saved)
+            if (entry.isRemuxed) {
+                if (activeJobs[key]?.isActive == true) return@launch
+
+                if (entry.state == DownloadState.FAILED &&
+                    repository.isShortReelsSource(entry.sourceId, entry.sourceName)
+                ) {
+                    val detail = store.offlineDetail(entry.sourceId, entry.animeUrl)?.toDetail()
+                        ?: repository.detail(entry.sourceId, entry.animeUrl).getOrNull()
+                    val episode = detail?.episodes?.firstOrNull { it.url == entry.episodeUrl }
+                    if (detail != null && episode != null) {
+                        enqueueShortReels(detail, listOf(episode))
+                        return@launch
+                    }
+                }
+
+                // Route straight back through the unified scheduler so concurrency, Wi-Fi,
+                // cancellation, and staged HLS resume all work identically to enqueue().
+                store.updateDownload(key) {
+                    it.copy(
+                        state = DownloadState.QUEUED,
+                        pauseReason = "",
+                        errorMessage = "",
+                    )
+                }
+                pumpQueue()
+                return@launch
+            }
+
+            resolver.setActive(
+                key = key,
+                sourceId = entry.sourceId,
+                episodeUrl = entry.episodeUrl,
+                streamLabel = entry.streamLabel,
+            )
+
+            if (entry.state == DownloadState.FAILED) {
+                retryingKeys.add(key)
+                try {
+                    withContext(Dispatchers.Main) {
+                        DownloadService.sendRemoveDownload(
+                            context,
+                            MediaDownloadService::class.java,
+                            key,
+                            /* foreground = */ false,
+                        )
+                    }
+                    store.updateDownload(key) {
+                        it.copy(
+                            state = DownloadState.QUEUED,
+                            sizeBytes = 0L,
+                            pauseReason = "",
+                            errorMessage = "",
+                        )
+                    }
+                    requeueMedia3(entry)
+                } finally {
+                    // Brief delay ensures Media3's async onDownloadRemoved callback sees retryingKeys.
+                    scope.launch {
+                        delay(1_500L)
+                        retryingKeys.remove(key)
+                    }
+                }
+                return@launch
+            }
+
+            withContext(Dispatchers.Main) {
+                DownloadService.sendSetStopReason(
+                    context,
+                    MediaDownloadService::class.java,
+                    key,
+                    Download.STOP_REASON_NONE,
+                    /* foreground = */ false,
+                )
+            }
+            store.updateDownload(key) {
+                it.copy(
+                    state = DownloadState.QUEUED,
+                    pauseReason = "",
+                    errorMessage = "",
+                )
+            }
+        }
+    }
+
+    /** Pauses every active or queued download that supports pausing. */
+    fun pauseAll() {
+        scope.launch {
+            awaitReady()
+            val targets = store.currentDownloads().filter {
+                it.isActive && (it.state == DownloadState.QUEUED || it.canPause)
+            }
+            targets.forEach { entry ->
+                if (entry.isRemuxed) {
+                    pausedKeys.add(entry.key)
+                    activeJobs[entry.key]?.cancel()
+                } else {
+                    withContext(Dispatchers.Main) {
+                        DownloadService.sendSetStopReason(
+                            context,
+                            MediaDownloadService::class.java,
+                            entry.key,
+                            STOP_REASON_USER,
+                            /* foreground = */ false,
+                        )
+                    }
+                }
+            }
+            val targetKeys = targets.mapTo(HashSet()) { it.key }
+            store.updateDownloads { list ->
+                list.map { entry ->
+                    if (entry.key in targetKeys) {
+                        val staged = if (entry.isRemuxed) storage.hlsStagingBytes(entry.volumeId, entry.key) else 0L
+                        entry.copy(
+                            state = DownloadState.PAUSED,
+                            pauseReason = PAUSE_REASON_USER,
+                            sizeBytes = staged.takeIf { it > 0L } ?: entry.sizeBytes,
+                        )
+                    } else {
+                        entry
+                    }
+                }
+            }
+        }
+    }
+
+    /** Resumes all paused downloads across both engines. */
+    fun resumeAll() {
+        scope.launch {
+            awaitReady()
+            val paused = store.currentDownloads().filter { it.state == DownloadState.PAUSED }
+            if (paused.isEmpty()) return@launch
+            paused.forEach { entry ->
+                if (!entry.isRemuxed) {
+                    resolver.setActive(
+                        key = entry.key,
+                        sourceId = entry.sourceId,
+                        episodeUrl = entry.episodeUrl,
+                        streamLabel = entry.streamLabel,
+                    )
+                    withContext(Dispatchers.Main) {
+                        DownloadService.sendSetStopReason(
+                            context,
+                            MediaDownloadService::class.java,
+                            entry.key,
+                            Download.STOP_REASON_NONE,
+                            /* foreground = */ false,
+                        )
+                    }
+                }
+            }
+            val pausedSet = paused.mapTo(HashSet()) { it.key }
+            store.updateDownloads { list ->
+                list.map { entry ->
+                    if (entry.key in pausedSet) {
+                        entry.copy(state = DownloadState.QUEUED, pauseReason = "", errorMessage = "")
+                    } else {
+                        entry
+                    }
+                }
+            }
+            pumpQueue()
+        }
+    }
+
+    /** Retries every failed download in the library. */
+    fun retryAllFailed() {
+        scope.launch {
+            awaitReady()
+            val failed = store.currentDownloads().filter { it.state == DownloadState.FAILED }
+            failed.forEach { resume(it.key) }
+        }
+    }
+
+    /** Moves a queued download to the front of the queue so it starts next. */
+    fun prioritize(key: String) {
+        scope.launch {
+            awaitReady()
+            store.updateDownloads { list ->
+                val maxPrio = list.maxOfOrNull { it.priority } ?: 0
+                list.map { entry ->
+                    if (entry.key == key && entry.state == DownloadState.QUEUED) {
+                        entry.copy(priority = maxPrio + 1)
+                    } else {
+                        entry
+                    }
+                }
+            }
+            pumpQueue()
+        }
+    }
+
+    private suspend fun requeueMedia3(entry: DownloadEntry) {
+        val match = resolveFreshForEntry(entry)
+        if (match == null) {
+            store.updateDownload(entry.key) {
+                it.copy(state = DownloadState.FAILED, errorMessage = "No downloadable stream available.")
+            }
             return
         }
 
-        // Otherwise whatever was chosen at download time. Nothing is searched for here: that
-        // happened in front of the viewer, who picked a specific file or declined - so there is
-        // no second guess to make behind their back.
-        val result = chosen ?: return
+        // If the newly resolved stream is HLS/DASH/local-proxy, hand it to the in-process
+        // resumable HLS / FFmpeg pipeline instead of sending it back to Media3.
+        if (match.isLocalProxy || match.isHls || match.isDash) {
+            pendingStreams[entry.key] = PendingStreamContext(
+                stream = match,
+                subtitle = null,
+                queuedAtNanos = System.nanoTime(),
+            )
+            store.updateDownload(entry.key) {
+                it.copy(
+                    streamLabel = match.label,
+                    isRemuxed = true,
+                    isPausable = match.isHls && !match.isLocalProxy && match.audioTracks.isEmpty(),
+                    isAdaptive = false,
+                    state = DownloadState.QUEUED,
+                    errorMessage = "",
+                )
+            }
+            pumpQueue()
+            return
+        }
 
+        val updated = store.updateDownload(entry.key) {
+            it.copy(
+                streamLabel = match.label,
+                downloadUri = match.url,
+                isAdaptive = false,
+                isRemuxed = false,
+                isPausable = true,
+                state = DownloadState.QUEUED,
+                errorMessage = "",
+            )
+        } ?: return
+
+        dispatchMedia3Request(updated, match, subtitle = null)
+    }
+
+    // ------------------------------------------------------------ removal / cancellation
+
+    /** Cancels a download and deletes its media, staged segments, and subtitles. */
+    fun remove(key: String) {
+        scope.launch {
+            awaitReady()
+            removeInternal(listOf(key))
+        }
+    }
+
+    /** Cancels and deletes multiple downloads atomically and cleans up offline details. */
+    fun removeMany(keys: Collection<String>) {
+        val unique = keys.distinct()
+        if (unique.isEmpty()) return
+        scope.launch {
+            awaitReady()
+            removeInternal(unique)
+        }
+    }
+
+    private suspend fun removeInternal(keys: List<String>) {
+        val keySet = keys.toSet()
+        val before = store.currentDownloads()
+        val targets = before.filter { it.key in keySet }
+
+        // If every episode of a show is being deleted, cancel any active batch coordinator too.
+        val touchedTitleKeys = targets.map { it.titleKey }.distinct()
+        touchedTitleKeys.forEach { titleKey ->
+            val allOfTitleRemoved = before
+                .filter { it.titleKey == titleKey }
+                .all { it.key in keySet }
+            if (allOfTitleRemoved) {
+                onCancelTitleBatch?.invoke(titleKey)
+                shortReelsQueue.cancel(titleKey)
+            }
+        }
+
+        // Remove entries from the store first so no in-flight callback can update them, then stop jobs.
+        store.updateDownloads { list -> list.filterNot { it.key in keySet } }
+
+        for (key in keys) {
+            val entry = targets.firstOrNull { it.key == key }
+            val volumeId = entry?.volumeId
+            pausedKeys.remove(key)
+            wifiPausedKeys.remove(key)
+            pendingStreams.remove(key)
+            failedServersByKey.remove(key)
+            if (ffmpeg.isRunning(key)) ffmpeg.cancel(key)
+            activeJobs[key]?.cancelAndJoin()
+            storage.deleteHlsStaging(volumeId, key)
+            if (entry?.isRemuxed == true) {
+                runCatching { storage.remuxFile(volumeId, key).delete() }
+            }
+            withContext(Dispatchers.Main) {
+                DownloadService.sendRemoveDownload(
+                    context,
+                    MediaDownloadService::class.java,
+                    key,
+                    /* foreground = */ false,
+                )
+            }
+            storage.deleteSubtitles(volumeId, key)
+            resolver.clearActive(key)
+            _progress.update { it - key }
+        }
+
+        val remaining = store.currentDownloads()
+        touchedTitleKeys.forEach { titleKey ->
+            val stillHasEpisodes = remaining.any { it.titleKey == titleKey }
+            if (!stillHasEpisodes) {
+                val volumeId = targets.firstOrNull { it.titleKey == titleKey }?.volumeId
+                storage.deleteArtwork(volumeId, titleKey)
+                store.removeOfflineDetail(titleKey)
+            }
+        }
+
+        pumpQueue()
+        stopFfmpegServiceIfIdle()
+    }
+
+    /**
+     * Cancels every download (including active batch/short-reel queues), deletes every media file,
+     * HLS staging directory, subtitle, and offline detail, and clears the registry.
+     *
+     * Suspending so callers (e.g. Settings → Clear all downloads) wait for disk cleanup to finish
+     * before refreshing storage figures.
+     */
+    suspend fun removeAll() {
+        awaitReady()
+        onCancelAllBatches?.invoke()
+        shortReelsQueue.cancelAll()
+
+        val entries = store.currentDownloads()
+        pausedKeys.clear()
+        wifiPausedKeys.clear()
+        pendingStreams.clear()
+        failedServersByKey.clear()
+
+        // Cancel all active in-process jobs first.
+        entries.forEach { entry ->
+            if (ffmpeg.isRunning(entry.key)) ffmpeg.cancel(entry.key)
+            activeJobs[entry.key]?.cancelAndJoin()
+        }
+        activeJobs.values.toList().forEach { it.cancelAndJoin() }
+
+        entries.forEach { entry ->
+            storage.deleteHlsStaging(entry.volumeId, entry.key)
+            if (entry.isRemuxed) {
+                runCatching { storage.remuxFile(entry.volumeId, entry.key).delete() }
+            }
+            storage.deleteSubtitles(entry.volumeId, entry.key)
+            storage.deleteArtwork(entry.volumeId, entry.titleKey)
+            store.removeOfflineDetail(entry.titleKey)
+            resolver.clearActive(entry.key)
+        }
+
+        withContext(Dispatchers.Main) {
+            DownloadService.sendRemoveAllDownloads(
+                context,
+                MediaDownloadService::class.java,
+                /* foreground = */ false,
+            )
+        }
+
+        _progress.value = emptyMap()
+        store.clearDownloads()
+        stopFfmpegServiceIfIdle()
+    }
+
+    // ------------------------------------------------------------ settings & Wi-Fi monitor
+
+    /** Applies the concurrency preference live across both Media3 and the unified queue. */
+    fun applyConcurrency(count: Int) {
+        val clamped = count.coerceIn(DOWNLOAD_CONCURRENCY_MIN, DOWNLOAD_CONCURRENCY_MAX)
+        maxConcurrent.set(clamped)
+        engine.useConcurrency(clamped)
+        scope.launch {
+            awaitReady()
+            pumpQueue()
+        }
+    }
+
+    /** Applies the Wi-Fi-only preference live to Media3 AND active/paused HLS downloads. */
+    fun applyRequirements(wifiOnly: Boolean) {
+        wifiOnlyFlag.set(wifiOnly)
+        val requirements = if (wifiOnly) {
+            Requirements(Requirements.NETWORK_UNMETERED)
+        } else {
+            Requirements(Requirements.NETWORK)
+        }
+        scope.launch(Dispatchers.Main) {
+            DownloadService.sendSetRequirements(
+                context,
+                MediaDownloadService::class.java,
+                requirements,
+                /* foreground = */ false,
+            )
+        }
+        scope.launch {
+            awaitReady()
+            if (!wifiOnly) {
+                resumeWifiPausedDownloads()
+            } else if (isMetered()) {
+                pauseActiveForWifi()
+            }
+        }
+    }
+
+    /** Updates the target download storage volume safely (without aborting in-flight Media3 jobs). */
+    fun applyVolume(volumeId: String?) {
+        scope.launch {
+            awaitReady()
+            engine.useVolume(volumeId)
+        }
+    }
+
+    private fun registerNetworkMonitor() {
+        if (!networkCallbackRegistered.compareAndSet(false, true)) return
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
         runCatching {
-            val option = subtitles.downloadForOffline(
-                result = result,
-                targetDir = storage.subtitleDir(entry.volumeId, entry.key),
-            ) ?: return@runCatching
+            cm.registerNetworkCallback(
+                request,
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(
+                        network: Network,
+                        caps: NetworkCapabilities,
+                    ) {
+                        val unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                        if (!wifiOnlyFlag.get()) return
+                        scope.launch {
+                            if (unmetered) {
+                                resumeWifiPausedDownloads()
+                            } else {
+                                pauseActiveForWifi()
+                            }
+                        }
+                    }
 
-            // The release name the viewer picked from the search, not the provider id the file
-            // is stored under - that is unreadable and identifies nothing to a person.
-            appendSubtitles(
-                entry.key,
-                listOf(
-                    DownloadedSubtitle(
-                        url = option.url,
-                        label = option.label,
-                        language = option.language,
-                    ),
-                ),
+                    override fun onLost(network: Network) {
+                        if (!wifiOnlyFlag.get()) return
+                        scope.launch {
+                            if (isMetered()) pauseActiveForWifi()
+                        }
+                    }
+                },
             )
         }
     }
 
-    /**
-     * Downloads the subtitle tracks the source supplied with the stream.
-     *
-     * Written to disk rather than kept as URLs, for the same reason the video is: the URLs are
-     * signed like the stream's own and are dead within minutes, so an offline copy pointing at
-     * one plays no subtitles at all.
-     *
-     * Best-effort per track. One that fails is skipped rather than abandoning the rest - three
-     * of four languages is a better outcome than none.
-     */
-    private suspend fun saveSourceTracks(
-        entry: DownloadEntry,
-        tracks: List<SubtitleOption>,
-        streamHeaders: Map<String, String>,
-    ): List<DownloadedSubtitle> {
-        val available = downloadableSubtitleTracks(tracks)
-        if (available.isEmpty()) return emptyList()
-
-        val dir = storage.subtitleDir(entry.volumeId, entry.key)
-
-        return available.mapIndexedNotNull { index, track ->
-            runCatching {
-                val text = subtitleRepository?.rawText(track.url, streamHeaders).orEmpty()
-                if (text.isBlank()) return@runCatching null
-
-                // Named by index and language rather than by the remote filename, which is
-                // routinely absent from a signed URL.
-                val extension = track.url.substringBefore('?').substringAfterLast('.', "vtt")
-                    .takeIf { it.length in 3..4 } ?: "vtt"
-                val safeLang = track.language.filter(Char::isLetterOrDigit).ifBlank { "sub" }
-                val file = File(dir, "src-$index-$safeLang.$extension")
-                file.writeText(text)
-
-                // The source's own label is kept as it was given. The filename cannot hold it -
-                // that is what the record is for.
-                DownloadedSubtitle(
-                    url = file.toURI().toString(),
-                    label = track.label,
-                    language = track.language,
-                )
-            }.getOrNull()
+    private suspend fun pauseActiveForWifi() {
+        val activePausable = store.currentDownloads().filter {
+            it.isRemuxed && it.isActive && (it.state == DownloadState.QUEUED || it.isPausable)
+        }
+        if (activePausable.isEmpty()) return
+        activePausable.forEach { entry ->
+            wifiPausedKeys.add(entry.key)
+            activeJobs[entry.key]?.cancel()
+        }
+        val keys = activePausable.mapTo(HashSet()) { it.key }
+        store.updateDownloads { list ->
+            list.map { entry ->
+                if (entry.key in keys) {
+                    val staged = storage.hlsStagingBytes(entry.volumeId, entry.key)
+                    entry.copy(
+                        state = DownloadState.PAUSED,
+                        pauseReason = PAUSE_REASON_WIFI,
+                        sizeBytes = staged.takeIf { it > 0L } ?: entry.sizeBytes,
+                        errorMessage = context.getString(R.string.download_waiting_wifi),
+                    )
+                } else {
+                    entry
+                }
+            }
         }
     }
 
-    /**
-     * Adds saved subtitles to a download's record.
-     *
-     * Re-read rather than using an entry captured earlier: the download may have started, or
-     * finished, while these were being fetched.
-     */
-    private suspend fun appendSubtitles(key: String, tracks: List<DownloadedSubtitle>) {
-        if (tracks.isEmpty()) return
-        val current = entryFor(key) ?: return
-        store.saveDownload(current.copy(subtitleTracks = current.subtitleTracks + tracks))
+    private suspend fun resumeWifiPausedDownloads() {
+        val waiting = store.currentDownloads().filter {
+            it.isRemuxed && it.state == DownloadState.PAUSED && it.pauseReason == PAUSE_REASON_WIFI
+        }
+        if (waiting.isEmpty()) return
+        val keys = waiting.mapTo(HashSet()) { it.key }
+        store.updateDownloads { list ->
+            list.map { entry ->
+                if (entry.key in keys) {
+                    entry.copy(state = DownloadState.QUEUED, pauseReason = "", errorMessage = "")
+                } else {
+                    entry
+                }
+            }
+        }
+        pumpQueue()
     }
 
-    /**
-     * Downloads a stream through FFmpeg.
-     *
-     * Limited by the same concurrency setting Media3's queue uses, through a semaphore rather
-     * than a queue: these sessions run in this process rather than in the download service, so
-     * there is nothing to hand them to. Without it, queueing a season would start every episode
-     * at once and saturate the connection.
-     *
-     * A proxied stream is the exception and skips the wait entirely. The whole reason it can be
-     * downloaded is that the extension's proxy is alive now and will not be later, so holding it
-     * behind a slot would mean waiting for the thing that makes it possible to disappear.
-     */
-    /**
-     * Keeps a fully downloaded "no seek" temp file as a regular download.
-     *
-     * The player already fetched the whole file to play it; this moves that file into the
-     * download folder and records it as a finished, plain-file download (the same shape an
-     * FFmpeg download ends in), so nothing is downloaded twice.
-     *
-     * @return true when the file was moved and recorded
-     */
+    // ------------------------------------------------------------ foreground notification snapshot
+
+    data class ActiveNotificationSnapshot(
+        val primaryTitle: String,
+        val primaryEpisode: String,
+        val percent: Int,
+        val indeterminate: Boolean,
+        val bytesPerSecond: Long,
+        val activeCount: Int,
+        val queuedCount: Int,
+        val hasPausable: Boolean,
+    )
+
+    private suspend fun refreshInProcessNotification() {
+        val snapshot = buildNotificationSnapshot() ?: return
+        withContext(Dispatchers.Main) {
+            FfmpegDownloadService.updateNotification(context, snapshot)
+        }
+    }
+
+    private suspend fun buildNotificationSnapshot(): ActiveNotificationSnapshot? {
+        val entries = store.currentDownloads()
+        val downloading = entries.filter { it.isRemuxed && it.state == DownloadState.DOWNLOADING }
+        val queued = entries.count { it.isRemuxed && it.state == DownloadState.QUEUED }
+        val primary = downloading.firstOrNull() ?: return null
+        val live = _progress.value[primary.key]
+        val pct = (live?.percent ?: 0f).toInt().coerceIn(0, 100)
+        val epLabel = primary.episodeName.ifBlank {
+            primary.episodeNumber.takeIf { it >= 0f }?.let { n ->
+                val clean = if (n % 1f == 0f) n.toInt().toString() else n.toString()
+                "Ep $clean"
+            }.orEmpty()
+        }
+        return ActiveNotificationSnapshot(
+            primaryTitle = primary.title,
+            primaryEpisode = epLabel,
+            percent = pct,
+            indeterminate = pct <= 0,
+            bytesPerSecond = live?.bytesPerSecond ?: 0L,
+            activeCount = downloading.size,
+            queuedCount = queued,
+            hasPausable = downloading.any { it.isPausable } || queued > 0,
+        )
+    }
+
+    // ------------------------------------------------------------ temp file adoption & subtitles
+
     suspend fun adoptTempFile(
-        tempFile: java.io.File,
+        tempFile: File,
         sourceId: Long,
         animeUrl: String,
         title: String,
@@ -512,8 +1641,9 @@ class DownloadController(
         episode: EpisodeEntry,
         stream: StreamOption,
         detail: AnimeDetail? = null,
-    ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    ): Boolean = withContext(Dispatchers.IO) {
         if (!tempFile.isFile || tempFile.length() == 0L) return@withContext false
+        awaitReady()
         val settings = store.currentSettings()
         val volumeId = settings.downloadVolume ?: VOLUME_INTERNAL
 
@@ -534,7 +1664,6 @@ class DownloadController(
             createdAt = System.currentTimeMillis(),
         )
         val target = storage.remuxFile(volumeId, entry.key)
-        // A rename when both sit on one volume; a copy when the downloads folder is elsewhere.
         val moved = tempFile.renameTo(target) || runCatching {
             tempFile.copyTo(target, overwrite = true)
             tempFile.delete()
@@ -554,126 +1683,134 @@ class DownloadController(
         true
     }
 
-    private suspend fun enqueueViaFfmpeg(
-        sourceId: Long,
-        animeUrl: String,
-        title: String,
-        posterUrl: String?,
-        sourceName: String,
-        episode: EpisodeEntry,
-        stream: StreamOption,
-        subtitle: SubtitleResult?,
+    private suspend fun fetchSubtitles(
+        entry: DownloadEntry,
+        sourceTracks: List<SubtitleOption>,
+        chosen: SubtitleResult?,
+        streamHeaders: Map<String, String> = emptyMap(),
+        hasEmbeddedSubtitles: Boolean = false,
     ) {
-        val settings = store.currentSettings()
-        val volumeId = settings.downloadVolume ?: VOLUME_INTERNAL
-        val entry = DownloadEntry(
-            sourceId = sourceId,
-            animeUrl = animeUrl,
-            episodeUrl = episode.url,
-            title = title,
-            episodeName = episode.name,
-            episodeNumber = episode.number,
-            posterUrl = posterUrl,
-            sourceName = sourceName,
-            streamLabel = stream.label,
-            isRemuxed = true,
-            volumeId = volumeId,
-            state = DownloadState.QUEUED,
-            createdAt = System.currentTimeMillis(),
-        )
-        val queuedAt = System.nanoTime()
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            val slots = ffmpegSlots(settings.downloadConcurrency)
-            var acquired = false
-            try {
-                if (!stream.isLocalProxy) {
-                    slots.acquire()
-                    acquired = true
-                }
-                currentCoroutineContext().ensureActive()
-                if (entryFor(entry.key) == null) return@launch
-                val currentSettings = store.currentSettings()
-                check(!currentSettings.downloadWifiOnly || !isMetered()) {
-                    context.getString(R.string.download_short_reels_wifi_required)
-                }
-                check(storage.isVolumeAvailable(volumeId)) { "Download storage is unavailable." }
-
-                // Batch requests may wait minutes for a slot. Resolve their expiring URLs
-                // again immediately before transfer, not while another episode is downloading.
-                val waitedMs = (System.nanoTime() - queuedAt) / 1_000_000
-                val actual = if (!stream.isLocalProxy && waitedMs > 5_000) {
-                    val fresh = withTimeout(45_000L) { repository.streams(sourceId, episode.url).getOrThrow() }
-                    matchLabel(fresh, stream.label) ?: error("No downloadable stream is available.")
-                } else {
-                    stream
-                }
-                val shortReels = repository.isShortReelsSource(sourceId, sourceName)
-                val current = entryFor(entry.key) ?: return@launch
-                store.saveDownload(current.copy(state = DownloadState.DOWNLOADING, streamLabel = actual.label))
-                withContext(Dispatchers.Main) { FfmpegDownloadService.start(context, title) }
-                val target = storage.remuxFile(volumeId, entry.key)
-
-                // Save reel sidecars separately. A bad subtitle URL must not fail the video;
-                // native in-file subtitles are still retained by FFmpeg's video-input mapping.
-                val media = if (shortReels) actual.copy(subtitles = emptyList()) else actual
-                val ok = ffmpeg.download(entry.key, media, target) { written, percent ->
-                    _progress.value = _progress.value + (
-                        entry.key to DownloadProgress(percent = percent, bytesDownloaded = written)
-                    )
-                }
-                currentCoroutineContext().ensureActive()
-                if (shortReels && ok) fetchSubtitles(current, actual.subtitles, null, actual.headers)
-                val latest = entryFor(entry.key) ?: return@launch
-                store.saveDownload(
-                    if (ok) latest.copy(
-                        state = DownloadState.COMPLETED,
-                        sizeBytes = target.length(),
-                        downloadUri = target.toURI().toString(),
-                        completedAt = System.currentTimeMillis(),
-                    ) else latest.copy(state = DownloadState.FAILED),
-                )
-                if (!shortReels && ok) fetchSubtitles(latest, emptyList(), subtitle, actual.headers)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                android.util.Log.w(TAG, "remux failed: ${entry.key}", error)
-                entryFor(entry.key)?.let { store.saveDownload(it.copy(state = DownloadState.FAILED)) }
-            } finally {
-                if (acquired) slots.release()
-                _progress.value = _progress.value - entry.key
-                currentCoroutineContext()[Job]?.let { remuxJobs.remove(entry.key, it) }
-                withContext(NonCancellable) { stopFfmpegServiceIfIdle() }
-            }
-        }
-        if (remuxJobs.putIfAbsent(entry.key, job) != null) {
-            job.cancel()
+        val subtitles = subtitleRepository ?: return
+        val saved = saveSourceTracks(entry, sourceTracks, streamHeaders)
+        if (saved.isNotEmpty()) {
+            appendSubtitles(entry.key, saved)
             return
         }
-        try {
-            store.saveDownload(entry)
-            job.start()
-        } catch (error: Exception) {
-            remuxJobs.remove(entry.key, job)
-            job.cancel()
-            throw error
+
+        val result = chosen ?: if (entry.autoFetchSubtitle && !hasEmbeddedSubtitles) {
+            autoFindBestOnlineSubtitle(entry, subtitles)
+        } else {
+            null
+        } ?: return
+
+        runCatching {
+            val option = subtitles.downloadForOffline(
+                result = result,
+                targetDir = storage.subtitleDir(entry.volumeId, entry.key),
+            ) ?: return@runCatching
+
+            appendSubtitles(
+                entry.key,
+                listOf(
+                    DownloadedSubtitle(
+                        url = option.url,
+                        label = option.label,
+                        language = option.language,
+                    ),
+                ),
+            )
         }
     }
 
     /**
-     * Stops a download, keeping what is already on disk so it can resume.
-     *
-     * A remuxed download cannot pause - an ffmpeg session is one process invocation with no
-     * resume point - so pausing one cancels it outright. The UI hides the pause control for
-     * those rather than offering something that silently discards the transfer.
+     * Searches online subtitle providers for a batch-downloaded episode with no included
+     * subtitles and returns the highest-downloaded match in the user's preferred language.
      */
-    /**
-     * Stores [detail] so the title's page opens with the network off.
-     *
-     * Artwork is fetched here rather than left as a remote URL, since the image loader would
-     * have nothing to read offline and the page would render with blank cards - which looks
-     * broken rather than degraded. A failed fetch stores null and the page falls back to its
-     * own placeholder, so the text is still there.
-     */
+    private suspend fun autoFindBestOnlineSubtitle(
+        entry: DownloadEntry,
+        subtitles: SubtitleRepository,
+    ): SubtitleResult? {
+        val season = entry.season.takeIf { it > 0 }
+        val query = SubtitleQuery.forEpisode(
+            imdbId = entry.imdbId,
+            tmdbId = entry.tmdbId,
+            title = entry.title,
+            isMovie = entry.isMovie,
+            season = season,
+            episodeNumber = entry.episodeNumber.takeIf { it >= 0f },
+            storedLanguage = store.currentSettings().subtitleLanguage,
+        ) ?: return null
+
+        val results = runCatching { subtitles.search(query) }.getOrDefault(emptyList())
+        return pickHighestDownloadedSubtitle(results)
+    }
+
+    /** Fast local container inspection to avoid fetching online subtitles when soft subs exist. */
+    private fun hasEmbeddedSubtitleTrack(file: File): Boolean {
+        if (!file.isFile || file.length() <= 0L) return false
+        val extractor = android.media.MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i)
+                    .getString(android.media.MediaFormat.KEY_MIME)
+                    ?.lowercase()
+                    .orEmpty()
+                if (mime.startsWith("text/") ||
+                    mime.contains("subrip") ||
+                    mime.contains("ttml") ||
+                    mime.contains("subtitle") ||
+                    mime.contains("dvbsubs") ||
+                    mime.contains("pgs") ||
+                    mime.contains("vobsub") ||
+                    mime.startsWith("application/cea-")
+                ) {
+                    return true
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    private suspend fun saveSourceTracks(
+        entry: DownloadEntry,
+        tracks: List<SubtitleOption>,
+        streamHeaders: Map<String, String>,
+    ): List<DownloadedSubtitle> {
+        val available = downloadableSubtitleTracks(tracks)
+        if (available.isEmpty()) return emptyList()
+        val dir = storage.subtitleDir(entry.volumeId, entry.key)
+
+        return available.mapIndexedNotNull { index, track ->
+            runCatching {
+                val text = subtitleRepository?.rawText(track.url, streamHeaders).orEmpty()
+                if (text.isBlank()) return@runCatching null
+                val extension = track.url.substringBefore('?').substringAfterLast('.', "vtt")
+                    .takeIf { it.length in 3..4 } ?: "vtt"
+                val safeLang = track.language.filter(Char::isLetterOrDigit).ifBlank { "sub" }
+                val file = File(dir, "src-$index-$safeLang.$extension")
+                file.writeText(text)
+                DownloadedSubtitle(
+                    url = file.toURI().toString(),
+                    label = track.label,
+                    language = track.language,
+                )
+            }.getOrNull()
+        }
+    }
+
+    private suspend fun appendSubtitles(key: String, tracks: List<DownloadedSubtitle>) {
+        if (tracks.isEmpty()) return
+        store.updateDownload(key) { current ->
+            val merged = (current.subtitleTracks + tracks).distinctBy { it.url }
+            current.copy(subtitleTracks = merged)
+        }
+    }
+
     private suspend fun cacheDetail(detail: AnimeDetail) {
         val volumeId = store.currentSettings().downloadVolume ?: VOLUME_INTERNAL
         val titleKey = "${detail.sourceId}::${detail.url}"
@@ -695,18 +1832,9 @@ class DownloadController(
         )
     }
 
-    /**
-     * Fetches one image to [target], returning its path or null.
-     *
-     * Kept as a plain connection rather than going through the extension's client: this is a
-     * TMDB or source CDN URL needing no headers, and it must not fail the download it belongs
-     * to. Skipped when the file is already there, so re-downloading a series does not refetch
-     * the same poster for every episode.
-     */
     private suspend fun cacheImage(url: String, target: File): String? =
         withContext(Dispatchers.IO) {
             if (target.exists() && target.length() > 0) return@withContext target.absolutePath
-
             runCatching {
                 val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection)
                     .apply {
@@ -714,334 +1842,22 @@ class DownloadController(
                         readTimeout = ARTWORK_TIMEOUT_MS
                         instanceFollowRedirects = true
                     }
-
                 connection.inputStream.use { input ->
                     target.outputStream().use { output -> input.copyTo(output) }
                 }
                 connection.disconnect()
-
                 target.absolutePath.takeIf { target.length() > 0 }
             }.getOrElse {
-                // A partial file is worse than none: it would be stored as a valid path and
-                // render as a broken image rather than falling back.
                 target.delete()
                 null
             }
         }
 
-    fun pause(key: String) {
-        scope.launch {
-            // A remuxed download has no pause. It is one ffmpeg invocation with no resume point,
-            // and the stop-reason commands below go to Media3's service, which has never heard of
-            // it - so the state flipped to PAUSED in the registry while ffmpeg carried on
-            // downloading. The UI showed paused, the network meter showed otherwise.
-            //
-            // Refused rather than turned into a cancel: pause and discard are different
-            // intentions, and silently throwing away a part-finished transfer because the only
-            // available verb was "stop" is worse than declining.
-            if (entryFor(key)?.isRemuxed == true) {
-                android.util.Log.i(TAG, "pause refused for remuxed download $key")
-                return@launch
-            }
-            DownloadService.sendSetStopReason(
-                context,
-                MediaDownloadService::class.java,
-                key,
-                STOP_REASON_USER,
-                /* foreground = */ false,
-            )
-            entryFor(key)?.let { store.saveDownload(it.copy(state = DownloadState.PAUSED)) }
-        }
-    }
-
-    /** Resumes a paused download, re-resolving its URL first. */
-    /**
-     * Resumes a paused download, or restarts one that cannot be resumed.
-     *
-     * A pause is a stop reason and is lifted by clearing it. A download orphaned by the old
-     * URL-based cache key is a different case: its bytes are unreachable, so un-stopping it
-     * would resume onto data nothing can read. Those are removed and re-added from scratch,
-     * which needs a fresh resolve because the URL it was queued with is long expired.
-     */
-    fun resume(key: String) {
-        scope.launch {
-            val entry = entryFor(key) ?: return@launch
-
-            // A remuxed download cannot be resumed either, for the same reason. One that is
-            // already running is left alone; one that failed is started again from nothing,
-            // which is the only thing an ffmpeg session can do.
-            if (entry.isRemuxed) {
-                if (ffmpeg.isRunning(key) || remuxJobs[key]?.isActive == true) {
-                    android.util.Log.i(TAG, "resume ignored: $key is already running")
-                    return@launch
-                }
-                if (entry.state == DownloadState.FAILED &&
-                    repository.isShortReelsSource(entry.sourceId, entry.sourceName)
-                ) {
-                    val detail = store.offlineDetail(entry.sourceId, entry.animeUrl)?.toDetail()
-                        ?: repository.detail(entry.sourceId, entry.animeUrl).getOrNull()
-                    val episode = detail?.episodes?.firstOrNull { it.url == entry.episodeUrl }
-                    if (detail != null && episode != null) {
-                        enqueueShortReels(detail, listOf(episode))
-                        return@launch
-                    }
-                }
-                android.util.Log.i(TAG, "restarting remuxed download $key from the beginning")
-                restartRemuxed(entry)
-                return@launch
-            }
-            // Registered without seeded headers, deliberately: a resume happens long after the
-            // stream was resolved, so the headers stored then may be as stale as the URL. The
-            // first request resolves fresh ones, and requeue() seeds them for the rest.
-            resolver.setActive(
-                key = key,
-                sourceId = entry.sourceId,
-                episodeUrl = entry.episodeUrl,
-                streamLabel = entry.streamLabel,
-            )
-
-            // A failure is re-queued from scratch; a pause is simply un-paused.
-            //
-            // These are not the same operation, and treating them alike is what left a retried
-            // download sitting at QUEUED forever. A paused download is stopped, so clearing the
-            // stop reason releases it. A failed one is not stopped - it has already exhausted
-            // its retries - so clearing a reason it never had does nothing, and the URL it was
-            // queued with expired long ago anyway. It has to be removed and added again with a
-            // freshly resolved URL.
-            if (entry.state == DownloadState.FAILED) {
-                // Removed first, or the re-added request merges with the failed entry already in
-                // the index and inherits its exhausted state.
-                withContext(Dispatchers.Main) {
-                    DownloadService.sendRemoveDownload(
-                        context,
-                        MediaDownloadService::class.java,
-                        key,
-                        /* foreground = */ false,
-                    )
-                }
-                store.saveDownload(entry.copy(state = DownloadState.QUEUED, sizeBytes = 0L))
-                requeue(entry)
-                return@launch
-            }
-
-            DownloadService.sendSetStopReason(
-                context,
-                MediaDownloadService::class.java,
-                key,
-                Download.STOP_REASON_NONE,
-                /* foreground = */ false,
-            )
-            store.saveDownload(entry.copy(state = DownloadState.QUEUED))
-        }
-    }
+    // ------------------------------------------------------------ startup reconciliation
 
     /**
-     * Re-queues a download from its stored label, resolving a fresh URL first.
-     *
-     * Used where the original request cannot be reused - a stale cache key, or a URL that has
-     * expired past the point the data source can refresh it.
-     */
-    private suspend fun requeue(entry: DownloadEntry) {
-        val streams = repository.streams(entry.sourceId, entry.episodeUrl).getOrNull()
-        val match = streams?.let { matchLabel(it, entry.streamLabel) }
-
-        // A retry must not land on a proxied server either: the label may now match one, and
-        // re-queueing against it would fail exactly as the original did.
-        if (match == null || match.isLocalProxy) {
-            store.saveDownload(entry.copy(state = DownloadState.FAILED))
-            return
-        }
-
-        // Re-registered under this download's own key, so a later credential failure resolves
-        // against this episode rather than whichever was queued most recently.
-        resolver.setActive(
-            key = entry.key,
-            sourceId = entry.sourceId,
-            episodeUrl = entry.episodeUrl,
-            streamLabel = entry.streamLabel,
-            knownHeaders = match.headers,
-        )
-
-        val request = DownloadRequest.Builder(entry.key, android.net.Uri.parse(match.url))
-            .setMimeType(
-                when {
-                    match.isHls -> MimeTypes.APPLICATION_M3U8
-                    match.isDash -> MimeTypes.APPLICATION_MPD
-                    else -> null
-                },
-            )
-            // Progressive only; see the note in enqueue. Media3 throws on an adaptive stream
-            // carrying one.
-            .apply {
-                if (!match.isHls && !match.isDash) setCustomCacheKey(entry.key)
-            }
-            .build()
-
-        withContext(Dispatchers.Main) {
-            DownloadService.sendAddDownload(
-                context,
-                MediaDownloadService::class.java,
-                request,
-                /* foreground = */ false,
-            )
-        }
-    }
-
-    /** Cancels a download and deletes whatever it had written. */
-    fun remove(key: String) {
-        scope.launch {
-            // Volume read before the entry goes, since it names where the sidecar files are.
-            val entry = entryFor(key)
-            val volumeId = entry?.volumeId
-
-            // An ffmpeg session is not in Media3's queue, so the service knows nothing about it
-            // and it has to be stopped directly.
-            if (ffmpeg.isRunning(key)) ffmpeg.cancel(key)
-            remuxJobs[key]?.cancelAndJoin()
-            if (entry?.isRemuxed == true) {
-                runCatching { storage.remuxFile(volumeId, key).delete() }
-            }
-
-            DownloadService.sendRemoveDownload(
-                context,
-                MediaDownloadService::class.java,
-                key,
-                /* foreground = */ false,
-            )
-            storage.deleteSubtitles(volumeId, key)
-            // Dropped from the resolver too, or its map grows for the life of the process and
-            // keeps re-resolving an episode nobody is downloading any more.
-            resolver.clearActive(key)
-            store.removeDownload(key)
-
-            // The cached page goes with the last episode of its title, not with each one: a
-            // series downloaded episode by episode shares one copy, and removing it while
-            // others remain would leave those unopenable offline.
-            entry?.let { removed ->
-                val remaining = store.currentDownloads().any {
-                    it.sourceId == removed.sourceId && it.animeUrl == removed.animeUrl
-                }
-                if (!remaining) {
-                    val titleKey = "${removed.sourceId}::${removed.animeUrl}"
-                    storage.deleteArtwork(volumeId, titleKey)
-                    store.removeOfflineDetail(titleKey)
-                }
-            }
-        }
-    }
-
-    /** Cancels and deletes multiple downloads sequentially so offline detail cleanup stays consistent. */
-    fun removeMany(keys: Collection<String>) {
-        val unique = keys.distinct()
-        if (unique.isEmpty()) return
-        scope.launch {
-            val touchedTitles = mutableMapOf<String, String?>()
-            unique.forEach { key ->
-                val entry = entryFor(key)
-                val volumeId = entry?.volumeId
-                if (ffmpeg.isRunning(key)) ffmpeg.cancel(key)
-                remuxJobs[key]?.cancelAndJoin()
-                if (entry?.isRemuxed == true) {
-                    runCatching { storage.remuxFile(volumeId, key).delete() }
-                }
-                DownloadService.sendRemoveDownload(
-                    context,
-                    MediaDownloadService::class.java,
-                    key,
-                    /* foreground = */ false,
-                )
-                storage.deleteSubtitles(volumeId, key)
-                resolver.clearActive(key)
-                store.removeDownload(key)
-                if (entry != null) {
-                    touchedTitles["${entry.sourceId}::${entry.animeUrl}"] = volumeId
-                }
-            }
-            val remaining = store.currentDownloads()
-            touchedTitles.forEach { (titleKey, volumeId) ->
-                val stillHasEpisodes = remaining.any { it.titleKey == titleKey }
-                if (!stillHasEpisodes) {
-                    storage.deleteArtwork(volumeId, titleKey)
-                    store.removeOfflineDetail(titleKey)
-                }
-            }
-        }
-    }
-
-    /** Cancels every download and deletes what they had written. */
-    fun removeAll() {
-        scope.launch {
-            shortReelsQueue.cancelAll()
-            // Both engines, and the sidecars.
-            //
-            // Clearing Media3's queue alone left every remuxed file on disk with nothing
-            // referencing it - the same orphan state that loses gigabytes silently, except
-            // reached deliberately by pressing "delete all". FFmpeg's sessions are not in that
-            // queue, so they have to be stopped and their files removed here.
-            store.currentDownloads().forEach { entry ->
-                if (ffmpeg.isRunning(entry.key)) ffmpeg.cancel(entry.key)
-                remuxJobs[entry.key]?.cancelAndJoin()
-                if (entry.isRemuxed) {
-                    runCatching { storage.remuxFile(entry.volumeId, entry.key).delete() }
-                }
-                storage.deleteSubtitles(entry.volumeId, entry.key)
-                storage.deleteArtwork(entry.volumeId, "${entry.sourceId}::${entry.animeUrl}")
-                store.removeOfflineDetail("${entry.sourceId}::${entry.animeUrl}")
-                resolver.clearActive(entry.key)
-            }
-
-            withContext(Dispatchers.Main) {
-                DownloadService.sendRemoveAllDownloads(
-                    context,
-                    MediaDownloadService::class.java,
-                    /* foreground = */ false,
-                )
-            }
-        }
-    }
-
-    /**
-     * Applies the concurrency preference to the running queue.
-     *
-     * Takes effect immediately: raising it starts more of the queue at once, and lowering it
-     * lets the extras finish rather than cutting them off - Media3 stops issuing new ones
-     * instead of abandoning what is in flight.
-     */
-    fun applyConcurrency(count: Int) {
-        engine.useConcurrency(count)
-    }
-
-    /** Applies the Wi-Fi-only preference to the running queue. */
-    /**
-     * Applies the Wi-Fi rule to Media3's queue.
-     *
-     * Reaches Media3 only. An ffmpeg session runs in this process rather than in the download
-     * service, so the platform has nothing to gate it on - the rule is enforced for those at the
-     * point of starting one instead, in [enqueueViaFfmpeg].
-     */
-    fun applyRequirements(wifiOnly: Boolean) {
-        val requirements = if (wifiOnly) {
-            Requirements(Requirements.NETWORK_UNMETERED)
-        } else {
-            Requirements(Requirements.NETWORK)
-        }
-        DownloadService.sendSetRequirements(
-            context,
-            MediaDownloadService::class.java,
-            requirements,
-            /* foreground = */ false,
-        )
-    }
-
-    /**
-     * Brings the registry back in line with what is really on disk.
-     *
-     * Both halves can drift. A crash mid-download leaves an entry the engine has never heard
-     * of; a cache cleared by hand leaves an entry whose bytes are gone; a pulled SD card
-     * leaves entries that are neither missing nor available. The registry is treated as an
-     * index over the engine's index, so where they disagree the engine wins - except for
-     * volumes that are absent, which are left alone rather than deleted, because the files
-     * come back when the card does.
+     * Brings the registry back in line with disk and re-hydrates [DownloadStreamResolver] for
+     * Media3 downloads that survived a process restart.
      */
     private suspend fun reconcile() {
         val manager = engine.manager()
@@ -1057,46 +1873,25 @@ class DownloadController(
         val entries = store.currentDownloads()
 
         val reconciled = entries.mapNotNull { entry ->
-            // Left as it stands. The bytes are on a volume that is not mounted, so the
-            // engine legitimately knows nothing about them and deleting the record would
-            // lose a download that is merely offline.
             if (!storage.isVolumeAvailable(entry.volumeId)) return@mapNotNull entry
 
-            // A remuxed download is not in Media3's index and never will be: it is a plain file
-            // that FFmpeg wrote. Its own file is the authority, so it is checked on disk instead.
-            //
-            // This is what silently deleted finished downloads on restart. Reconciliation asked
-            // Media3 about every entry, found nothing for the remuxed ones, and dropped them -
-            // leaving hundreds of megabytes on disk with no record pointing at them.
             if (entry.isRemuxed) {
                 val file = storage.remuxFile(entry.volumeId, entry.key)
-                return@mapNotNull if (file.length() > 0L) {
-                    // Size re-read from the file, which is more trustworthy than a figure written
-                    // while the download was still running.
-                    entry.copy(sizeBytes = file.length())
-                } else {
-                    // The file really is gone - deleted by hand, or the write never finished - so
-                    // the entry has nothing behind it.
-                    null
+                val stagedBytes = storage.hlsStagingBytes(entry.volumeId, entry.key)
+                val reconciledRemux = reconcileRemuxedEntry(
+                    entry = entry,
+                    remuxFileBytes = file.length(),
+                    stagedBytes = stagedBytes,
+                )
+                // Clean up truncated partial .mkv written by an interrupted non-pausable FFmpeg run.
+                if (entry.state != DownloadState.COMPLETED && file.length() > 0L) {
+                    runCatching { file.delete() }
                 }
+                return@mapNotNull reconciledRemux
             }
 
-            // Dropped. The volume is mounted and the engine has no record, so whatever was
-            // written is gone - a cleared cache, or a crash before the index was flushed -
-            // and an entry pointing at nothing is worse than no entry at all.
             val download = known[entry.key] ?: return@mapNotNull null
 
-            // Progressive downloads written before the cache key was stable are unplayable.
-            //
-            // Those were keyed by the stream URL, and those URLs are signed and expire, so the
-            // bytes sit under a key nothing can recompute. No migration is possible - the key
-            // cannot be derived from an expired URL - so they are marked failed rather than
-            // left looking complete, and the row offers a retry that works instead of playback
-            // that cannot.
-            //
-            // Adaptive downloads are excluded: Media3 forbids a custom key on them, so a null
-            // one is correct there and says nothing about whether the download is readable.
-            // They are found through their manifest URI instead.
             val adaptive = entry.isAdaptive ||
                 download.request.mimeType == MimeTypes.APPLICATION_M3U8 ||
                 download.request.mimeType == MimeTypes.APPLICATION_MPD
@@ -1105,12 +1900,29 @@ class DownloadController(
                 !adaptive &&
                 download.request.customCacheKey == null
 
+            val nextState = if (orphaned) {
+                DownloadState.FAILED
+            } else {
+                download.state.toDownloadState()
+            }
+
+            // Re-hydrate resolver so Media3 downloads resumed after restart/reboot can refresh
+            // expired URLs and headers instead of immediately 403-ing.
+            if (nextState == DownloadState.QUEUED ||
+                nextState == DownloadState.DOWNLOADING ||
+                nextState == DownloadState.PAUSED
+            ) {
+                resolver.setActive(
+                    key = entry.key,
+                    sourceId = entry.sourceId,
+                    episodeUrl = entry.episodeUrl,
+                    streamLabel = entry.streamLabel,
+                )
+            }
+
             entry.copy(
-                state = if (orphaned) {
-                    DownloadState.FAILED
-                } else {
-                    download.state.toDownloadState()
-                },
+                state = nextState,
+                isPausable = true,
                 sizeBytes = download.bytesDownloaded,
                 completedAt = if (download.state == Download.STATE_COMPLETED && !orphaned) {
                     entry.completedAt.takeIf { it > 0 } ?: System.currentTimeMillis()
@@ -1123,141 +1935,24 @@ class DownloadController(
         store.replaceDownloads(reconciled)
     }
 
-    /**
-     * Keeps a remuxed download's progress and state honest.
-     *
-     * Its byte count comes from ffmpeg's statistics callback, which is silent while the screen is
-     * off - so progress froze mid-download and stayed frozen after waking, even though the
-     * transfer never stopped. Reading the file's own size fixes that without depending on any
-     * callback arriving.
-     *
-     * It also catches a session whose completion never ran. That is what left a download sitting
-     * at QUEUED while its bytes were still growing, and then appearing to finish all at once much
-     * later.
-     */
-    private suspend fun reconcileRemuxedProgress() {
-        val running = store.currentDownloads().filter { it.isRemuxed && !it.isComplete }
-        if (running.isEmpty()) return
-
-        running.forEach { entry ->
-            val file = storage.remuxFile(entry.volumeId, entry.key)
-            val size = file.length()
-
-            if (ffmpeg.isRunning(entry.key)) {
-                // Size from disk, percentage left as the callback last reported it: the file
-                // says how much has arrived, not how far through the timeline that is.
-                val previous = _progress.value[entry.key]
-                if (size > 0 && size != previous?.bytesDownloaded) {
-                    _progress.value = _progress.value + (
-                        entry.key to DownloadProgress(
-                            percent = previous?.percent ?: 0f,
-                            bytesDownloaded = size,
-                        )
-                        )
-                }
-
-                // The state can be stale too, if the session outlived a pause that never
-                // reached it.
-                if (entry.state != DownloadState.DOWNLOADING) {
-                    store.saveDownload(entry.copy(state = DownloadState.DOWNLOADING))
-                }
-                return@forEach
-            }
-            // A queued/probing job or one saving subtitle files is not an orphaned,
-            // completed remux just because no native FFmpeg session exists at this instant.
-            if (remuxJobs[entry.key]?.isActive == true) return@forEach
-
-            // No session and no file: nothing is happening, and something claimed otherwise.
-            if (size <= 0L) {
-                if (entry.state == DownloadState.DOWNLOADING) {
-                    store.saveDownload(entry.copy(state = DownloadState.FAILED))
-                }
-                return@forEach
-            }
-
-            // A file with no session behind it is finished, whether or not the completion
-            // handler got to run - the process may have been killed between the two.
-            _progress.value = _progress.value - entry.key
-            store.saveDownload(
-                entry.copy(
-                    state = DownloadState.COMPLETED,
-                    sizeBytes = size,
-                    downloadUri = file.toURI().toString(),
-                    completedAt = entry.completedAt.takeIf { it > 0 }
-                        ?: System.currentTimeMillis(),
-                ),
-            )
-        }
-    }
-
-    /**
-     * Drops the foreground service once no ffmpeg session is left.
-     *
-     * Counted from the sessions themselves rather than from the registry: an entry can be marked
-     * complete a moment before or after its session ends, and stopping the service while another
-     * download is still running would throttle it exactly as before.
-     */
     private suspend fun stopFfmpegServiceIfIdle() {
-        val stillRunning = store.currentDownloads().any { ffmpeg.isRunning(it.key) }
+        val stillRunning = activeJobs.values.any { it.isActive } ||
+            store.currentDownloads().any { ffmpeg.isRunning(it.key) }
         val preparing = shortReelsQueue.states.value.values.any { it.isRunning }
-        if (!stillRunning && remuxJobs.isEmpty() && !preparing) {
+        if (!stillRunning && !preparing) {
             withContext(Dispatchers.Main) { FfmpegDownloadService.stop(context) }
         }
-    }
-
-    /** Starts a remuxed download over, the only recovery an ffmpeg session allows. */
-    private suspend fun restartRemuxed(entry: DownloadEntry) {
-        val streams = repository.streams(entry.sourceId, entry.episodeUrl).getOrNull()
-        val match = streams?.let { matchLabel(it, entry.streamLabel) }
-
-        if (match == null) {
-            store.saveDownload(entry.copy(state = DownloadState.FAILED))
-            return
-        }
-
-        runCatching { storage.remuxFile(entry.volumeId, entry.key).delete() }
-        store.saveDownload(entry.copy(state = DownloadState.DOWNLOADING, sizeBytes = 0L))
-
-        val target = storage.remuxFile(entry.volumeId, entry.key)
-        FfmpegDownloadService.start(context, entry.title)
-
-        val ok = ffmpeg.download(entry.key, match, target) { written, percent ->
-            _progress.value = _progress.value + (
-                entry.key to DownloadProgress(percent = percent, bytesDownloaded = written)
-                )
-        }
-
-        _progress.value = _progress.value - entry.key
-        stopFfmpegServiceIfIdle()
-        val current = entryFor(entry.key) ?: entry
-        store.saveDownload(
-            if (ok) {
-                current.copy(
-                    state = DownloadState.COMPLETED,
-                    sizeBytes = target.length(),
-                    downloadUri = target.toURI().toString(),
-                    completedAt = System.currentTimeMillis(),
-                )
-            } else {
-                current.copy(state = DownloadState.FAILED)
-            },
-        )
     }
 
     private suspend fun entryFor(key: String): DownloadEntry? =
         store.currentDownloads().firstOrNull { it.key == key }
 
-    private val listener = object : androidx.media3.exoplayer.offline.DownloadManager.Listener {
+    private val listener = object : DownloadManager.Listener {
         override fun onDownloadChanged(
-            downloadManager: androidx.media3.exoplayer.offline.DownloadManager,
+            downloadManager: DownloadManager,
             download: Download,
             finalException: Exception?,
         ) {
-            // Logged, because a download failure was otherwise completely silent: the reason
-            // arrives here and was being discarded, so "it just failed" was all anyone could
-            // observe - including from a logcat capture. These are the failures that matter
-            // most when diagnosing a source, and they are usually an HTTP status or a dead
-            // host rather than anything the app can act on.
             if (download.state == Download.STATE_FAILED) {
                 android.util.Log.w(
                     TAG,
@@ -1271,90 +1966,224 @@ class DownloadController(
                 )
             }
 
-            // Progress is owned by the poller above; this only records the transition. The
-            // two have very different write costs, and only one of them needs to survive a
-            // restart.
             scope.launch {
-                val entry = entryFor(download.request.id) ?: return@launch
+                val key = download.request.id
                 val next = download.state.toDownloadState()
-                if (entry.state == next && entry.sizeBytes == download.bytesDownloaded) return@launch
+                if (next == DownloadState.COMPLETED) {
+                    resolver.clearActive(key)
+                    failedServersByKey.remove(key)
+                }
 
-                // Nothing more to resolve for a download that has finished.
-                if (next == DownloadState.COMPLETED) resolver.clearActive(download.request.id)
+                // Automatic same-quality server failover when a batch Media3 progressive link fails.
+                if (next == DownloadState.FAILED) {
+                    val existing = entryFor(key)
+                    if (existing != null && existing.hasBatchPreferences()) {
+                        val tried = failedServersByKey.getOrPut(key) { ConcurrentHashMap.newKeySet() }
+                        val failedServer = existing.streamLabel.substringBefore('·').trim().lowercase()
+                        if (failedServer.isNotBlank()) tried.add(failedServer)
+                        if (tried.size < MAX_SERVER_FAILOVER_ATTEMPTS) {
+                            val backup = resolveRankedCandidatesForEntry(
+                                entry = existing,
+                                excludedServers = tried,
+                                waitForAllServers = true,
+                            ).firstOrNull()
+                            if (backup != null) {
+                                android.util.Log.i(
+                                    TAG,
+                                    "Media3 server failover for $key: ${existing.streamLabel} failed -> trying ${backup.label}",
+                                )
+                                retryingKeys.add(key)
+                                withContext(Dispatchers.Main) {
+                                    DownloadService.sendRemoveDownload(
+                                        context,
+                                        MediaDownloadService::class.java,
+                                        key,
+                                        /* foreground = */ false,
+                                    )
+                                }
+                                if (backup.isLocalProxy || backup.isHls || backup.isDash) {
+                                    pendingStreams[key] = PendingStreamContext(
+                                        stream = backup,
+                                        subtitle = null,
+                                        queuedAtNanos = System.nanoTime(),
+                                    )
+                                    store.updateDownload(key) {
+                                        it.copy(
+                                            streamLabel = backup.label,
+                                            isRemuxed = true,
+                                            isPausable = backup.isHls && !backup.isLocalProxy && backup.audioTracks.isEmpty(),
+                                            isAdaptive = false,
+                                            state = DownloadState.QUEUED,
+                                            sizeBytes = 0L,
+                                            errorMessage = "",
+                                        )
+                                    }
+                                    pumpQueue()
+                                } else {
+                                    val updated = store.updateDownload(key) {
+                                        it.copy(
+                                            streamLabel = backup.label,
+                                            downloadUri = backup.url,
+                                            state = DownloadState.QUEUED,
+                                            sizeBytes = 0L,
+                                            errorMessage = "",
+                                        )
+                                    }
+                                    if (updated != null) {
+                                        dispatchMedia3Request(updated, backup, subtitle = null)
+                                    }
+                                }
+                                scope.launch {
+                                    delay(1_500L)
+                                    retryingKeys.remove(key)
+                                }
+                                return@launch
+                            }
+                        }
+                    }
+                }
 
-                store.saveDownload(
-                    entry.copy(
-                        state = next,
-                        sizeBytes = download.bytesDownloaded,
-                        completedAt = if (next == DownloadState.COMPLETED) {
-                            System.currentTimeMillis()
-                        } else {
-                            entry.completedAt
-                        },
-                    ),
-                )
+                val errorMsg = if (next == DownloadState.FAILED) {
+                    finalException?.message?.take(120) ?: "Download failed."
+                } else {
+                    ""
+                }
+
+                store.updateDownload(key) { entry ->
+                    if (entry.state == next &&
+                        entry.sizeBytes == download.bytesDownloaded &&
+                        entry.errorMessage == errorMsg
+                    ) {
+                        entry
+                    } else {
+                        entry.copy(
+                            state = next,
+                            sizeBytes = download.bytesDownloaded,
+                            errorMessage = errorMsg,
+                            pauseReason = if (next == DownloadState.PAUSED) {
+                                entry.pauseReason.ifBlank { PAUSE_REASON_USER }
+                            } else {
+                                ""
+                            },
+                            completedAt = if (next == DownloadState.COMPLETED) {
+                                System.currentTimeMillis()
+                            } else {
+                                entry.completedAt
+                            },
+                        )
+                    }
+                }
+
+                if (next == DownloadState.COMPLETED ||
+                    next == DownloadState.FAILED ||
+                    next == DownloadState.PAUSED
+                ) {
+                    pumpQueue()
+                }
             }
         }
 
         override fun onDownloadRemoved(
-            downloadManager: androidx.media3.exoplayer.offline.DownloadManager,
+            downloadManager: DownloadManager,
             download: Download,
         ) {
-            _progress.value = _progress.value - download.request.id
-            resolver.clearActive(download.request.id)
+            val key = download.request.id
+            _progress.update { it - key }
+            // Do not wipe resolver entry if this removal is part of a FAILED retry replacement.
+            if (key !in retryingKeys) {
+                resolver.clearActive(key)
+            }
         }
     }
 
-    /**
-     * Whether the active connection is metered.
-     *
-     * Read at the moment a download starts rather than observed: this is a gate on starting, not
-     * a condition to wait on. Treated as unmetered when it cannot be determined, so a device that
-     * reports nothing useful still downloads rather than refusing everything.
-     */
     private fun isMetered(): Boolean = runCatching {
-        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val cm = context.getSystemService(ConnectivityManager::class.java)
         val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
-        caps?.hasCapability(
-            android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
-        )?.not() ?: false
+        caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)?.not() ?: false
     }.getOrDefault(false)
-
-    /** Semaphore sized to the current concurrency preference, rebuilt when it changes. */
-    private var slotsLimit = 0
-    private var slots: Semaphore? = null
-
-    @Synchronized
-    private fun ffmpegSlots(limit: Int): Semaphore {
-        val clamped = limit.coerceAtLeast(1)
-        val existing = slots
-        if (existing != null && slotsLimit == clamped) return existing
-        // A permit held under the old limit is released against the new semaphore, which is
-        // harmless: the release is what the finally block does and an unmatched one only raises
-        // the ceiling for a moment.
-        return Semaphore(clamped).also {
-            slots = it
-            slotsLimit = clamped
-        }
-    }
 
     private companion object {
         const val TAG = "WbDownload"
-
-        /** Distinguishes a user pause from the engine stopping for an unmet requirement. */
         const val STOP_REASON_USER = 1
-
-        /**
-         * How often a running download's byte count is re-read.
-         *
-         * Twice a second: fast enough that a progress bar moves rather than steps, slow enough
-         * that it costs nothing next to the transfer itself.
-         */
+        const val PAUSE_REASON_USER = "user"
+        const val PAUSE_REASON_WIFI = "wifi"
         const val ACTIVE_POLL_MS = 500L
-
-        /** Idle interval, so nothing is woken up to ask about an empty queue. */
         const val IDLE_POLL_MS = 2_000L
+        const val PROGRESS_THROTTLE_MS = 350L
+        const val STREAM_FRESHNESS_MS = 15_000L
+        const val RESOLVE_TIMEOUT_MS = 35_000L
+        const val MAX_SERVER_FAILOVER_ATTEMPTS = 4
     }
+}
+
+/**
+ * Picks the highest-downloaded online subtitle result for batch auto-subtitle download.
+ *
+ * Prefers the highest `downloads` count; breaks ties in favor of non-hearing-impaired tracks,
+ * and falls back to the first non-HI (or first overall) track when providers do not report counts.
+ */
+internal fun pickHighestDownloadedSubtitle(results: List<SubtitleResult>): SubtitleResult? {
+    if (results.isEmpty()) return null
+    val hasCounts = results.any { it.downloads > 0L }
+    if (!hasCounts) {
+        return results.firstOrNull { !it.hearingImpaired } ?: results.first()
+    }
+    return results.sortedWith(
+        compareByDescending<SubtitleResult> { it.downloads }
+            .thenBy { it.hearingImpaired },
+    ).first()
+}
+
+/**
+ * Pure reconciliation rule for remuxed / HLS-staged entries after an app restart.
+ *
+ *  * `COMPLETED`: kept iff the final `.mkv` exists (> 0 bytes); otherwise dropped.
+ *  * `QUEUED`: preserved so queued batch downloads survive restarts and resume automatically.
+ *  * `PAUSED`: preserved with real staged bytes so paused HLS downloads resume where they left off.
+ *  * `DOWNLOADING` (interrupted by crash/OS kill):
+ *      - if staged HLS segments exist (`stagedBytes > 0`) or `isPausable`, resume cleanly as `QUEUED`
+ *        (retaining staged bytes);
+ *      - otherwise mark `FAILED` so the user gets an immediate Retry button instead of a permanently
+ *        stuck `DOWNLOADING` row.
+ *  * `FAILED`: preserved so the user can retry or delete it.
+ */
+internal fun reconcileRemuxedEntry(
+    entry: DownloadEntry,
+    remuxFileBytes: Long,
+    stagedBytes: Long,
+): DownloadEntry? = when (entry.state) {
+    DownloadState.COMPLETED -> if (remuxFileBytes > 0L) {
+        entry.copy(sizeBytes = remuxFileBytes, errorMessage = "", pauseReason = "")
+    } else {
+        null
+    }
+
+    DownloadState.QUEUED -> entry.copy(
+        sizeBytes = stagedBytes.takeIf { it > 0L } ?: entry.sizeBytes,
+    )
+
+    DownloadState.PAUSED -> entry.copy(
+        sizeBytes = stagedBytes.takeIf { it > 0L } ?: entry.sizeBytes,
+    )
+
+    DownloadState.DOWNLOADING -> if (entry.isPausable || stagedBytes > 0L) {
+        entry.copy(
+            state = DownloadState.QUEUED,
+            isPausable = true,
+            sizeBytes = stagedBytes,
+            errorMessage = "",
+        )
+    } else {
+        entry.copy(
+            state = DownloadState.FAILED,
+            sizeBytes = 0L,
+            errorMessage = "Interrupted — tap to retry",
+        )
+    }
+
+    DownloadState.FAILED -> entry.copy(
+        sizeBytes = stagedBytes.takeIf { it > 0L } ?: 0L,
+    )
 }
 
 /** Live progress for one running download. */
@@ -1365,13 +2194,45 @@ data class DownloadProgress(
      * Total size, or zero when it is not knowable.
      *
      * Only a progressive file reports a length up front. A segmented download has no total
-     * until its last segment arrives, so the UI falls back to a percentage there rather than
-     * printing "1.2 GB of 0 B".
+     * until its last segment arrives.
      */
     val totalBytes: Long = 0L,
+    /** Smoothed transfer speed in bytes/sec, or 0 when not yet measured. */
+    val bytesPerSecond: Long = 0L,
+    /** Estimated remaining seconds, or -1 when unknown. */
+    val etaSeconds: Long = -1L,
 )
 
-/** Maps Media3's download state onto the registry's. */
+/** Sliding-window speed & ETA tracker for progressive/FFmpeg downloads. */
+private class ProgressiveSpeedTracker {
+    private var lastMs = System.currentTimeMillis()
+    private var lastBytes = -1L
+    private var smoothedBps = 0L
+
+    fun sample(currentBytes: Long, totalBytes: Long): Pair<Long, Long> {
+        val now = System.currentTimeMillis()
+        if (lastBytes < 0L) {
+            lastMs = now
+            lastBytes = currentBytes
+            return 0L to -1L
+        }
+        val elapsed = now - lastMs
+        if (elapsed >= 1_000L) {
+            val delta = (currentBytes - lastBytes).coerceAtLeast(0L)
+            val instant = delta * 1_000L / elapsed
+            smoothedBps = if (smoothedBps <= 0L) instant else (smoothedBps * 3 + instant) / 4
+            lastMs = now
+            lastBytes = currentBytes
+        }
+        val eta = if (smoothedBps > 0L && totalBytes > currentBytes) {
+            ((totalBytes - currentBytes) / smoothedBps).coerceAtLeast(1L)
+        } else {
+            -1L
+        }
+        return smoothedBps to eta
+    }
+}
+
 @UnstableApi
 private fun Int.toDownloadState(): DownloadState = when (this) {
     Download.STATE_QUEUED -> DownloadState.QUEUED
@@ -1379,16 +2240,7 @@ private fun Int.toDownloadState(): DownloadState = when (this) {
     Download.STATE_STOPPED -> DownloadState.PAUSED
     Download.STATE_COMPLETED -> DownloadState.COMPLETED
     Download.STATE_FAILED -> DownloadState.FAILED
-    // RESTARTING and REMOVING are both transient; treating them as queued keeps the UI
-    // from flashing a state the user cannot act on.
     else -> DownloadState.QUEUED
 }
 
-/**
- * Timeout for fetching a poster or backdrop.
- *
- * Short, because this is a nicety attached to a download that matters more: a slow CDN must
- * delay neither the queue nor the page, and the fallback is the placeholder already shown for
- * a title with no artwork.
- */
 private const val ARTWORK_TIMEOUT_MS = 15_000

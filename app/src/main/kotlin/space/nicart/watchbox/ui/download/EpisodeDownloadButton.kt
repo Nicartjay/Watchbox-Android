@@ -62,7 +62,9 @@ fun EpisodeDownloadButton(
     )
 
     val state = status?.state
-    val isActiveDownload = fraction > 0f && fraction < 1f
+    val isActiveDownload = (state == DownloadState.QUEUED || state == DownloadState.DOWNLOADING) &&
+        status?.unavailable != true
+    val isDeterminate = state == DownloadState.DOWNLOADING && fraction > 0.005f && fraction < 1f
     val isCompleted = state == DownloadState.COMPLETED && status?.unavailable != true
 
     val icon = when {
@@ -71,7 +73,7 @@ fun EpisodeDownloadButton(
         state == DownloadState.COMPLETED -> Icons.Rounded.DownloadDone
         state == DownloadState.FAILED -> Icons.Rounded.ErrorOutline
         state == DownloadState.PAUSED -> Icons.Rounded.Download
-        status.isRemuxed -> Icons.Rounded.Close
+        !status.canPause -> Icons.Rounded.Close
         else -> Icons.Rounded.Pause
     }
 
@@ -82,7 +84,7 @@ fun EpisodeDownloadButton(
             state == DownloadState.COMPLETED -> R.string.download_action_delete
             state == DownloadState.FAILED -> R.string.download_action_retry
             state == DownloadState.PAUSED -> R.string.download_action_resume
-            status.isRemuxed -> R.string.download_action_cancel
+            !status.canPause -> R.string.download_action_cancel
             else -> R.string.download_action_pause
         },
     )
@@ -126,7 +128,7 @@ fun EpisodeDownloadButton(
                     state == DownloadState.COMPLETED -> onDelete()
                     state == DownloadState.FAILED -> onResume()
                     state == DownloadState.PAUSED -> onResume()
-                    status.isRemuxed -> onDelete()
+                    !status.canPause -> onDelete()
                     else -> onPause()
                 }
             },
@@ -140,15 +142,26 @@ fun EpisodeDownloadButton(
         )
 
         if (isActiveDownload) {
-            CircularProgressIndicator(
-                progress = { fraction.coerceIn(0f, 1f) },
-                color = tokens.colors.accent,
-                trackColor = tokens.colors.borderSubtle,
-                strokeWidth = 2.dp,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(1.dp),
-            )
+            if (isDeterminate) {
+                CircularProgressIndicator(
+                    progress = { fraction.coerceIn(0f, 1f) },
+                    color = tokens.colors.accent,
+                    trackColor = tokens.colors.borderSubtle,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(1.dp),
+                )
+            } else {
+                CircularProgressIndicator(
+                    color = tokens.colors.accent,
+                    trackColor = tokens.colors.borderSubtle,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(1.dp),
+                )
+            }
         }
     }
 }

@@ -49,11 +49,40 @@ data class DownloadEntry(
     /**
      * True when the download is a single remuxed file rather than a Media3 cache entry.
      *
-     * Set for streams FFmpeg had to fetch, which are the ones served through a proxy inside the
-     * extension. Playback reads these straight from [downloadUri] as a plain file - no cache key
-     * and no manifest - and they cannot be paused, because an ffmpeg session has no resume point.
+     * Playback reads these straight from [downloadUri] as a plain file - no cache key
+     * and no manifest.
      */
     val isRemuxed: Boolean = false,
+    /**
+     * True when an in-process remuxed download supports true pause and resume (resumable HLS
+     * segment staging). Non-remuxed Media3 progressive downloads are always pausable.
+     */
+    val isPausable: Boolean = false,
+    /**
+     * Optional lazy-resolution preferences carried by batch-queued episodes so they resolve
+     * fresh URLs only when entering an active download slot.
+     */
+    val preferredServer: String = "",
+    val preferredQuality: String = "",
+    val preferredResolution: Int = 0,
+    val preferredDub: String = "",
+    /** Higher value runs earlier in the unified download queue. */
+    val priority: Int = 0,
+    /** Last human-readable failure reason, blank when healthy. */
+    val errorMessage: String = "",
+    /** Pause reason: `"user"`, `"wifi"`, or blank when not paused. */
+    val pauseReason: String = "",
+    /** Episode season number when known (-1 when unknown or movie). */
+    val season: Int = -1,
+    /** Optional show metadata cached for online batch auto-subtitle lookup. */
+    val imdbId: String? = null,
+    val tmdbId: Int? = null,
+    val isMovie: Boolean = false,
+    /**
+     * True for batch downloads so if an episode has no included sidecar or embedded subtitle,
+     * WatchBox automatically fetches the highest-downloaded online subtitle in the preferred language.
+     */
+    val autoFetchSubtitle: Boolean = false,
     /**
      * The URI the download was fetched from.
      *
@@ -100,6 +129,13 @@ data class DownloadEntry(
     val titleKey: String get() = "$sourceId::$animeUrl"
 
     val isComplete: Boolean get() = state == DownloadState.COMPLETED
+
+    /** Whether this download supports pausing and resuming without losing progress. */
+    val canPause: Boolean get() = !isRemuxed || isPausable
+
+    /** Whether this download is actively queued or transferring bytes. */
+    val isActive: Boolean
+        get() = state == DownloadState.QUEUED || state == DownloadState.DOWNLOADING
 
     /**
      * Every saved subtitle, whichever field it was recorded in.

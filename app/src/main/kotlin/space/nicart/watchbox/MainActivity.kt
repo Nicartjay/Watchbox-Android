@@ -30,8 +30,9 @@ class MainActivity : ComponentActivity() {
 
         val container = (application as WatchBoxApplication).container
 
-        // A link that launched the app cold.
+        // A link or notification tap that launched the app cold.
         handleRepoLink(intent)
+        handleOpenDownloads(intent)
 
         setContent {
             // Theme choice lives in DataStore, so the whole tree recomposes when
@@ -61,6 +62,13 @@ class MainActivity : ComponentActivity() {
         // return the one that originally launched the app.
         setIntent(intent)
         handleRepoLink(intent)
+        handleOpenDownloads(intent)
+    }
+
+    private fun handleOpenDownloads(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false) == true) {
+            (application as WatchBoxApplication).container.requestOpenDownloads()
+        }
     }
 
     /**
@@ -90,5 +98,14 @@ class MainActivity : ComponentActivity() {
                 Toast.LENGTH_LONG,
             ).show()
         }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_DOWNLOADS = "space.nicart.watchbox.OPEN_DOWNLOADS"
+
+        fun openDownloadsIntent(context: android.content.Context): Intent =
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(EXTRA_OPEN_DOWNLOADS, true)
     }
 }

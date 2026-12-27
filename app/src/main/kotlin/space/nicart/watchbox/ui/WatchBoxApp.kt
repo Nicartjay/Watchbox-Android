@@ -146,6 +146,13 @@ fun WatchBoxApp(
     // Measured root center of the middle Search FAB for circular screen unmask / shrink.
     var searchRevealOrigin by remember { mutableStateOf<Offset?>(null) }
 
+    val openDownloadsCount by container.openDownloadsRequestCount.collectAsStateWithLifecycle()
+    LaunchedEffect(openDownloadsCount) {
+        if (openDownloadsCount > 0L) {
+            navController.popBackStack(Routes.Tabs, inclusive = false)
+        }
+    }
+
     // Safety cap so the start-page packing overlay can never trap the app offline.
     LaunchedEffect(startupDone) {
         if (!startupDone) {
@@ -737,6 +744,13 @@ private fun TabShell(
     )
     val homeCollection = if (separateShortReels) SourceCollection.STANDARD else SourceCollection.ALL
     val tabs = if (metrics.usesNavRail) appTabs(showShortReels = separateShortReels) else phoneTabs()
+    val openDownloadsSignal by container.openDownloadsRequestCount.collectAsStateWithLifecycle()
+    LaunchedEffect(openDownloadsSignal) {
+        if (openDownloadsSignal > 0L) {
+            selectedTab = AppTab.LIBRARY
+        }
+    }
+
     LaunchedEffect(tabs) {
         if (selectedTab !in tabs) selectedTab = AppTab.HOME
     }
@@ -998,6 +1012,7 @@ private fun TabShell(
                             onPlayDownload = onPlayDownload,
                             onOpenSettings = openSettingsAction,
                             onOpenHistory = { selectedTab = AppTab.HISTORY },
+                            openDownloadsSignal = openDownloadsSignal,
                         )
                     }
 

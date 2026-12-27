@@ -1,11 +1,13 @@
 package space.nicart.watchbox.download
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.Context
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
 import androidx.media3.exoplayer.scheduler.Requirements
+import space.nicart.watchbox.MainActivity
 import space.nicart.watchbox.R
 
 /**
@@ -40,13 +42,24 @@ class DownloadNotifications(private val context: Context) {
             else -> null
         }
 
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            REQUEST_OPEN_DOWNLOADS,
+            MainActivity.openDownloadsIntent(context),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
         return helper.buildProgressNotification(
             context,
             R.drawable.ic_download_notification,
-            /* contentIntent = */ null,
+            contentIntent,
             message,
             downloads,
             notMetRequirements,
         )
+    }
+
+    private companion object {
+        const val REQUEST_OPEN_DOWNLOADS = 4_203
     }
 }

@@ -22,6 +22,7 @@ import space.nicart.watchbox.domain.ServerVerification
 import space.nicart.watchbox.domain.friendlyMessage
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
 import space.nicart.watchbox.domain.StreamOption
@@ -167,6 +168,16 @@ class DetailViewModel(
             ?: MutableStateFlow(BatchDownloadState())
         ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BatchDownloadState())
 
+    /** Cached mounted volume IDs — refreshed when downloads change rather than on every progress tick. */
+    private val mountedVolumesFlow: StateFlow<Set<String>> = store.downloads
+        .map { downloadStorage.volumes().map { v -> v.id }.toSet() }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = downloadStorage.volumes().map { it.id }.toSet(),
+        )
+
     /**
      * Per-episode download status, keyed by episode URL.
      *
@@ -177,13 +188,14 @@ class DetailViewModel(
     val downloadStatus: StateFlow<Map<String, EpisodeDownloadStatus>> = combine(
         store.downloads,
         downloads.progress,
-    ) { entries, progress ->
+        mountedVolumesFlow,
+    ) { entries, progress, mounted ->
         buildStatusMap(
             entries = entries,
             progress = progress,
             sourceId = sourceId,
             animeUrl = animeUrl,
-            mountedVolumes = downloadStorage.volumes().map { it.id }.toSet(),
+            mountedVolumes = mounted,
         )
     }.stateIn(
         scope = viewModelScope,
