@@ -52,7 +52,7 @@ val tmdbApiKey = secret("TMDB_API_KEY", "d8cd4489c203c5e8c8efb70aa8e33565")
 
 // Version. `appVersionName` is the source of truth; CI may override both so a
 // tag push (v1.2.3) produces a matching APK without editing this file.
-val appVersionName = secret("WATCHBOX_VERSION_NAME", "7.1.0")
+val appVersionName = secret("WATCHBOX_VERSION_NAME", "7.2.0")
 val appVersionCode = secret("WATCHBOX_VERSION_CODE", "1").toIntOrNull() ?: 1
 
 android {
@@ -243,6 +243,8 @@ android {
                 "**/libmpv.so",
                 "**/libplayer.so",
             )
+            // ass-kt and other native deps can each bundle libc++_shared.so.
+            pickFirsts += "**/libc++_shared.so"
         }
     }
 
@@ -329,6 +331,9 @@ dependencies {
     implementation(libs.media3.ffmpeg.decoder) {
         exclude(group = "androidx.media3")
     }
+    // Native libass (FreeType + HarfBuzz + FriBidi + Fontconfig) for pixel-accurate ASS/SSA
+    // rendering: vector sign masks ({\p1}...), exact \pos/\move/\frz placement, styling, and fades.
+    implementation(libs.ass.kt)
 
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)

@@ -5,10 +5,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -55,6 +57,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -71,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -100,11 +104,14 @@ import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.LocalLayoutMetrics
 import space.nicart.watchbox.core.ui.LocalPosterScale
 import space.nicart.watchbox.core.ui.LocalReduceMotion
+import space.nicart.watchbox.core.ui.TvStableBringIntoViewSpec
 import space.nicart.watchbox.core.ui.WbTokens
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.adaptiveTextFocus
 import space.nicart.watchbox.core.ui.cinemaPressScale
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.tvInitialFocus
+import space.nicart.watchbox.core.ui.tvParallaxContent
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.core.ui.wbType
 import space.nicart.watchbox.data.local.WatchHistoryEntry
@@ -148,6 +155,7 @@ import java.util.Locale
  * - Popular Genres (25 colour-washed backdrop tiles opening a live TMDB genre sheet)
  * - My List
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TmdbHomeScreen(
     viewModel: TmdbHomeViewModel,
@@ -219,6 +227,9 @@ fun TmdbHomeScreen(
         var trackedTvHeroIndex by remember { mutableIntStateOf(tvHeroIndex) }
         var tvHeroInteraction by remember { mutableIntStateOf(0) }
         var tvHeroFocused by remember { mutableStateOf(false) }
+        // Claim initial focus on the hero Play CTA at most ONCE per visit so recomposing
+        // the hero after scrolling down never yanks focus back up to the top.
+        var heroInitialFocusClaimed by rememberSaveable { mutableStateOf(false) }
 
         val spotlightCount = state.spotlight.size
         val safeTvHeroIndex = if (spotlightCount > 0) tvHeroIndex.coerceIn(0, spotlightCount - 1) else 0
@@ -259,12 +270,14 @@ fun TmdbHomeScreen(
                 tvHeroIndex = next
             }
         }
+        // One-shot scroll back to top ONLY when focus re-enters the hero (never fighting
+        // LazyColumn as focus moves Down out of the hero).
         LaunchedEffect(useTvFullscreenHero, tvHeroFocused) {
             if (!useTvFullscreenHero || !tvHeroFocused) return@LaunchedEffect
-            snapshotFlow { listState.firstVisibleItemScrollOffset to listState.firstVisibleItemIndex }
-                .collect { (offset, index) ->
-                    if (index != 0 || offset != 0) listState.scrollToItem(0)
-                }
+            heroInitialFocusClaimed = true
+            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+                listState.animateScrollToItem(0)
+            }
         }
 
         val heroScrollProgress by remember {
@@ -307,33 +320,25 @@ fun TmdbHomeScreen(
             }
         }
 
-        PullToRefreshBox(
-            isRefreshing = state.isRefreshing,
-            onRefresh = { viewModel.load(refresh = true) },
-            state = pullToRefreshState,
-            indicator = {
-                HomePullRefreshIndicator(
-                    state = pullToRefreshState,
-                    isRefreshing = state.isRefreshing,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 60.dp),
-                )
-            },
-            modifier = Modifier.fillMaxSize(),
-        ) {
+        val homeColumn: @Composable () -> Unit = {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(nestedScroll)
-                    .graphicsLayer {
-                        if (!reduceMotion) {
-                            translationY = pullToRefreshState.distanceFraction
-                                .coerceIn(0f, 1.35f) * 28.dp.toPx()
-                        }
-                    },
+                    .then(
+                        if (metrics.isFocusDriven) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .nestedScroll(nestedScroll)
+                                .graphicsLayer {
+                                    if (!reduceMotion) {
+                                        translationY = pullToRefreshState.distanceFraction
+                                            .coerceIn(0f, 1.35f) * 28.dp.toPx()
+                                    }
+                                }
+                        },
+                    ),
                 contentPadding = PaddingValues(bottom = 28.dp + NavOverlayPadding),
                 verticalArrangement = Arrangement.spacedBy(26.dp),
             ) {
@@ -349,13 +354,17 @@ fun TmdbHomeScreen(
                             heroCount = state.spotlight.size,
                             heroIndex = safeTvHeroIndex,
                             heroProgress = { tvHeroDwell.value },
+                            claimInitialFocus = !heroInitialFocusClaimed,
                             onSelectSlide = { index ->
                                 tvHeroIndex = index
                                 tvHeroInteraction++
                             },
                             onPlay = { currentTvHero?.let(onPlayAnime) },
                             onDetails = { currentTvHero?.let(onOpenAnime) },
-                            onFocusChanged = { tvHeroFocused = it },
+                            onFocusChanged = { focused ->
+                                tvHeroFocused = focused
+                                if (focused) heroInitialFocusClaimed = true
+                            },
                             onInteraction = { tvHeroInteraction++ },
                         )
                     } else {
@@ -719,6 +728,31 @@ fun TmdbHomeScreen(
             }
         }
 
+        if (metrics.isFocusDriven) {
+            CompositionLocalProvider(LocalBringIntoViewSpec provides TvStableBringIntoViewSpec) {
+                homeColumn()
+            }
+        } else {
+            PullToRefreshBox(
+                isRefreshing = state.isRefreshing,
+                onRefresh = { viewModel.load(refresh = true) },
+                state = pullToRefreshState,
+                indicator = {
+                    HomePullRefreshIndicator(
+                        state = pullToRefreshState,
+                        isRefreshing = state.isRefreshing,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 60.dp),
+                    )
+                },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                homeColumn()
+            }
+        }
+
         if (showTopBar) {
             HomeTopBarOverlay(
                 solidBackdrop = isScrolledPastHero,
@@ -823,6 +857,7 @@ private fun TmdbTvFullscreenHero(
     heroCount: Int,
     heroIndex: Int,
     heroProgress: () -> Float,
+    claimInitialFocus: Boolean,
     onSelectSlide: (Int) -> Unit,
     onPlay: () -> Unit,
     onDetails: () -> Unit,
@@ -875,6 +910,7 @@ private fun TmdbTvFullscreenHero(
             onPlay = onPlay,
             onDetails = onDetails,
             onInteraction = onInteraction,
+            claimInitialFocus = claimInitialFocus,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(bottom = TV_HERO_ACTIONS_BOTTOM),
@@ -1016,6 +1052,7 @@ private fun TmdbTvHeroActions(
     onPlay: () -> Unit,
     onDetails: () -> Unit,
     onInteraction: () -> Unit,
+    claimInitialFocus: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.wb
@@ -1069,7 +1106,7 @@ private fun TmdbTvHeroActions(
                 )
                 .clip(TV_HERO_BUTTON_SHAPE)
                 .background(tokens.colors.heroPrimaryCta)
-                .tvInitialFocus()
+                .tvInitialFocus(enabled = claimInitialFocus)
                 .clickable(
                     interactionSource = playInteraction,
                     indication = null,
@@ -1123,6 +1160,7 @@ private fun TmdbTvHeroDots(
                 label = "tmdb-tv-hero-dot-width",
             )
 
+            val isFocusDriven = LocalLayoutMetrics.current.isFocusDriven
             Box(
                 modifier = Modifier
                     .height(TV_HERO_DOT_HEIGHT)
@@ -1133,7 +1171,13 @@ private fun TmdbTvHeroDots(
                             alpha = if (isCurrent) TV_HERO_DOT_TRACK_ALPHA else TV_HERO_DOT_ALPHA,
                         ),
                     )
-                    .clickable(onClick = { onSelect(index) })
+                    .then(
+                        if (isFocusDriven) {
+                            Modifier.focusProperties { canFocus = false }
+                        } else {
+                            Modifier.clickable(onClick = { onSelect(index) })
+                        },
+                    )
                     .drawWithContent {
                         drawContent()
                         if (!isCurrent) return@drawWithContent
@@ -1225,7 +1269,7 @@ private fun TmdbSectionHeader(
         }
         if (!actionLabel.isNullOrBlank() && onAction != null) {
             val actionInteraction = rememberFocusInteraction()
-            val textShape = RoundedCornerShape(6.dp)
+            val textShape = RoundedCornerShape(999.dp)
             Text(
                 text = actionLabel,
                 style = MaterialTheme.typography.labelLarge.copy(
@@ -1235,7 +1279,7 @@ private fun TmdbSectionHeader(
                 color = tokens.colors.accent,
                 maxLines = 1,
                 modifier = Modifier
-                    .adaptiveFocus(actionInteraction, textShape, scale = false)
+                    .adaptiveTextFocus(actionInteraction, textShape)
                     .cinemaPressScale(actionInteraction)
                     .clip(textShape)
                     .clickable(
@@ -1243,7 +1287,7 @@ private fun TmdbSectionHeader(
                         indication = LocalIndication.current,
                         onClick = onAction,
                     )
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
     }
@@ -1266,7 +1310,7 @@ private fun TmdbTopTenRail(
     val distinctItems = remember(items) { items.distinctBy { it.key } }
 
     LazyRow(
-        contentPadding = PaddingValues(horizontal = horizontalPadding),
+        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -1305,32 +1349,33 @@ private fun TmdbTopOneFeaturedCard(
     val tokens = MaterialTheme.wb
     val interaction = rememberFocusInteraction()
     val cardShape = RoundedCornerShape(14.dp)
+    val isFocusDriven = LocalLayoutMetrics.current.isFocusDriven
 
     Column(
-        modifier = Modifier
-            .width(width)
-            .adaptiveFocus(interaction, cardShape)
-            .cinemaPressScale(interaction)
-            .clip(cardShape)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onOpen,
-            ),
+        modifier = Modifier.width(width),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(height)
+                .adaptiveFocus(interaction, cardShape)
+                .cinemaPressScale(interaction)
                 .clip(cardShape)
-                .background(tokens.colors.surfaceContainerHigh),
+                .background(tokens.colors.surfaceContainerHigh)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = onOpen,
+                ),
         ) {
             WbAsyncImage(
                 url = card.backdropUrl ?: card.displayPoster,
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
             // Left-to-right editorial vignette matching desktop featured_card
             Box(
@@ -1410,7 +1455,15 @@ private fun TmdbTopOneFeaturedCard(
                             modifier = Modifier.size(17.dp),
                         )
                     },
-                    modifier = Modifier.height(36.dp),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .then(
+                            if (isFocusDriven) {
+                                Modifier.focusProperties { canFocus = false }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             }
         }
@@ -1440,30 +1493,30 @@ private fun TmdbRankedPosterCard(
     val posterShape = RoundedCornerShape(12.dp)
 
     Column(
-        modifier = Modifier
-            .width(width)
-            .adaptiveFocus(interaction, RoundedCornerShape(14.dp))
-            .cinemaPressScale(interaction)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onClick,
-            ),
+        modifier = Modifier.width(width),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
+                .adaptiveFocus(interaction, posterShape)
+                .cinemaPressScale(interaction)
                 .clip(posterShape)
-                .background(tokens.colors.surfaceContainerHigh),
+                .background(tokens.colors.surfaceContainerHigh)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                ),
         ) {
             WbAsyncImage(
                 url = card.displayPoster,
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
             RankRibbonBadge(
                 rank = rank,
@@ -1565,7 +1618,7 @@ private fun TmdbPortraitCardsContent(
 
         else -> {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = horizontalPadding),
+                contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 itemsIndexed(items, key = { _, it -> "portrait-${it.key}" }) { index, card ->
@@ -1594,30 +1647,30 @@ private fun TmdbPortraitPosterCard(
     val posterShape = RoundedCornerShape(12.dp)
 
     Column(
-        modifier = Modifier
-            .width(width)
-            .adaptiveFocus(interaction, RoundedCornerShape(14.dp))
-            .cinemaPressScale(interaction)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onClick,
-            ),
+        modifier = Modifier.width(width),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
+                .adaptiveFocus(interaction, posterShape)
+                .cinemaPressScale(interaction)
                 .clip(posterShape)
-                .background(tokens.colors.surfaceContainerHigh),
+                .background(tokens.colors.surfaceContainerHigh)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                ),
         ) {
             WbAsyncImage(
                 url = card.displayPoster,
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
             if (!badge.isNullOrBlank()) {
                 Box(
@@ -1726,7 +1779,7 @@ private fun TmdbWideCardsContent(
 
         else -> {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = horizontalPadding),
+                contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 itemsIndexed(items, key = { _, it -> it.key }) { _, card ->
@@ -1758,30 +1811,30 @@ private fun TmdbLandscapeLogoCard(
     val imageShape = RoundedCornerShape(12.dp)
 
     Column(
-        modifier = Modifier
-            .width(width)
-            .adaptiveFocus(interaction, RoundedCornerShape(14.dp))
-            .cinemaPressScale(interaction)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onClick,
-            ),
+        modifier = Modifier.width(width),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
+                .adaptiveFocus(interaction, imageShape)
+                .cinemaPressScale(interaction)
                 .clip(imageShape)
-                .background(tokens.colors.surfaceContainerHigh),
+                .background(tokens.colors.surfaceContainerHigh)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                ),
         ) {
             WbAsyncImage(
                 url = card.cardBackdropUrl ?: card.backdropUrl ?: card.displayPoster,
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
             Box(
                 modifier = Modifier

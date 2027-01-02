@@ -182,12 +182,17 @@ data class PlayerUiState(
     /** In-progress two-tap sync measurement, idle when nothing has been marked. */
     val syncCalibration: SyncCalibration = SyncCalibration(),
     /**
-     * Cues for the selected subtitle, loaded only to support a timing offset.
+     * Cues parsed from the currently selected external subtitle track.
      *
-     * Empty when no offset is set, when the format cannot be parsed, or when the track is
-     * embedded in the stream - in all of which cases the player's own rendering is used.
+     * Used whenever a timing offset is active AND whenever [preferParsedSubtitles] is true
+     * (e.g. ASS/SSA tracks or extensionless URLs whose real format differs from Media3's
+     * assumed MIME type).
      */
     val offsetCues: List<SubtitleCue> = emptyList(),
+    /** True when our parsed cues should render directly even at zero offset (e.g. ASS/SSA). */
+    val preferParsedSubtitles: Boolean = false,
+    /** Raw ASS/SSA script text for full native `libass` rendering (sign masks, positioning, animations). */
+    val assScriptText: String? = null,
 ) {
     /** The saved detail also identifies downloads whose extension has been removed. */
     val isShortReels: Boolean
@@ -897,17 +902,10 @@ class PlayerViewModel(
      */
     private fun refreshOffsetCues() {
         val state = _uiState.value
-        val url = state.subtitles.getOrNull(state.selectedSubtitleIndex)?.url
+        val selected = state.subtitles.getOrNull(state.selectedSubtitleIndex)
+        val url = selected?.url?.takeIf { it.isNotBlank() }
 
-        if (state.subtitleOffsetMs == 0L || url == null) {
-            // Logged, because this is the one path that fails in complete silence. An
-            // offset with no URL to shift against does nothing at all, and from the screen
-            // that is indistinguishable from the offset being wrong: the panel shows the
-            // correction, the subtitles do not move, and nothing reports a problem.
-            //
-            // No URL means the track is embedded in the stream rather than sideloaded -
-            // common for HLS - so there is no file to parse and the timing belongs to the
-            // decoder.
+        if (url == null) {
             if (state.subtitleOffsetMs != 0L) {
                 android.util.Log.w(
                     TAG,
@@ -918,30 +916,27 @@ class PlayerViewModel(
             }
             cuesJob?.cancel()
             cuesLoadedFor = null
-            if (state.offsetCues.isNotEmpty()) {
-                _uiState.value = _uiState.value.copy(offsetCues = emptyList())
+            if (state.offsetCues.isNotEmpty() || state.preferParsedSubtitles || state.assScriptText != null) {
+                _uiState.value = _uiState.value.copy(
+                    offsetCues = emptyList(),
+                    preferParsedSubtitles = false,
+                    assScriptText = null,
+                )
             }
             return
         }
 
-        // Already have them, or already fetching them, for this exact subtitle.
-        //
-        // This is what made the offset appear to do nothing. Every call used to cancel the
-        // job in flight and start again, and the callers fire repeatedly - the stepper on
-        // each press, and the sync buttons on each mark - so on device the fetch was killed
-        // and restarted several times a second and never once completed. The log was a wall
-        // of `cue parse failed: CancellationException`, and offsetCues stayed empty, so the
-        // renderer kept falling back to the player's own unshifted timing.
-        //
-        // The cue list depends only on which subtitle is selected, never on the offset
-        // value, so changing the offset must not refetch at all.
+        // Already loaded or in flight for this exact subtitle URL; changing the offset alone
+        // must not cancel or refetch.
         if (cuesLoadedFor == url) return
 
         cuesJob?.cancel()
         cuesLoadedFor = url
+        val streamHeaders = state.selectedStream?.headers.orEmpty()
+        val guessedMime = subtitleMimeType(url, selected.label)
 
         cuesJob = viewModelScope.launch {
-            val cues = subtitles.cues(url)
+            val parsed = subtitles.loadParsed(url, streamHeaders)
             // Guarded against a race: the selection may have moved on while this loaded.
             if (_uiState.value.subtitles.getOrNull(
                     _uiState.value.selectedSubtitleIndex,
@@ -949,11 +944,19 @@ class PlayerViewModel(
             ) {
                 return@launch
             }
-            // Cleared on failure so a later attempt is not blocked by a load that produced
-            // nothing - a transient network error should not disable the feature for the
-            // rest of the episode.
-            if (cues.isEmpty()) cuesLoadedFor = null
-            _uiState.value = _uiState.value.copy(offsetCues = cues)
+            if (parsed.cues.isEmpty()) cuesLoadedFor = null
+            val preferParsed = parsed.cues.isNotEmpty() && (
+                parsed.format == SubtitleFormat.ASS ||
+                    (parsed.format == SubtitleFormat.SRT &&
+                        guessedMime != androidx.media3.common.MimeTypes.APPLICATION_SUBRIP) ||
+                    (parsed.format == SubtitleFormat.VTT &&
+                        guessedMime != androidx.media3.common.MimeTypes.TEXT_VTT)
+                )
+            _uiState.value = _uiState.value.copy(
+                offsetCues = parsed.cues,
+                preferParsedSubtitles = preferParsed,
+                assScriptText = parsed.rawAssText,
+            )
         }
     }
 
@@ -1293,6 +1296,8 @@ class PlayerViewModel(
             subtitleSearch = SubtitleSearchState.Idle,
             skipIntervals = emptyList(),
             offsetCues = emptyList(),
+            preferParsedSubtitles = false,
+            assScriptText = null,
         )
         cuesLoadedFor = null
         lastHistoryWrite = 0L

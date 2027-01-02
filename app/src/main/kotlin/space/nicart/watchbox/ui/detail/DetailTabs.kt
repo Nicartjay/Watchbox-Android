@@ -40,6 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -55,9 +58,11 @@ import space.nicart.watchbox.core.ui.LocalReduceMotion
 import space.nicart.watchbox.core.ui.WbMotion
 import space.nicart.watchbox.core.ui.WbTokens
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.adaptiveTextFocus
 import space.nicart.watchbox.core.ui.cinemaPressScale
 import space.nicart.watchbox.core.ui.liquidGlass
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
+import space.nicart.watchbox.core.ui.tvParallaxContent
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.core.ui.wbType
 import space.nicart.watchbox.data.remote.ProviderKind
@@ -125,6 +130,8 @@ fun DetailTabRow(
     onSelect: (DetailTab) -> Unit,
     horizontalPadding: Dp,
     modifier: Modifier = Modifier,
+    selectedTabFocusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null,
 ) {
     if (tabs.isEmpty()) return
     val tokens = MaterialTheme.wb
@@ -133,8 +140,8 @@ fun DetailTabRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = horizontalPadding),
-            horizontalArrangement = Arrangement.spacedBy(26.dp),
+                .padding(horizontal = horizontalPadding, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             tabs.forEach { tab ->
                 val labelRes = when (tab) {
@@ -147,6 +154,8 @@ fun DetailTabRow(
                     label = stringResource(labelRes),
                     selected = selected == tab,
                     onClick = { onSelect(tab) },
+                    focusRequester = if (selected == tab) selectedTabFocusRequester else null,
+                    upFocusRequester = upFocusRequester,
                 )
             }
         }
@@ -165,10 +174,13 @@ private fun DetailUnderlineTab(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null,
 ) {
     val tokens = MaterialTheme.wb
     val reduceMotion = LocalReduceMotion.current
     val interaction = rememberFocusInteraction()
+    val tabShape = RoundedCornerShape(999.dp)
 
     val textColor by animateColorAsState(
         targetValue = if (selected) tokens.colors.textPrimary else tokens.colors.textMuted,
@@ -184,16 +196,26 @@ private fun DetailUnderlineTab(
     Column(
         modifier = Modifier
             .defaultMinSize(minHeight = 44.dp)
-            .adaptiveFocus(interaction, RoundedCornerShape(6.dp), scale = false)
-            .clip(RoundedCornerShape(6.dp))
+            .then(
+                if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
+            )
+            .then(
+                if (upFocusRequester != null) {
+                    Modifier.focusProperties { up = upFocusRequester }
+                } else {
+                    Modifier
+                },
+            )
+            .adaptiveTextFocus(interaction, tabShape)
+            .clip(tabShape)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(top = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             text = label,
@@ -268,34 +290,35 @@ private fun VideoCard(video: TmdbVideo, onClick: () -> Unit) {
     val cardShape = RoundedCornerShape(WbTokens.Radius.landscapeCard)
 
     Column(
-        modifier = Modifier
-            .width(VIDEO_CARD_WIDTH)
-            .adaptiveFocus(interaction, cardShape, scale = false)
-            .cinemaPressScale(interaction)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onClick,
-            ),
+        modifier = Modifier.width(VIDEO_CARD_WIDTH),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
+                .adaptiveFocus(interaction, cardShape)
+                .cinemaPressScale(interaction)
                 .shadow(
                     elevation = 8.dp,
                     shape = cardShape,
                     ambientColor = Color.Black.copy(alpha = 0.7f),
                 )
                 .clip(cardShape)
-                .background(tokens.colors.surfaceContainerLow),
+                .background(tokens.colors.surfaceContainerLow)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                ),
         ) {
             WbAsyncImage(
                 url = video.thumbnailUrl,
                 contentDescription = video.name,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvParallaxContent(interaction),
             )
 
             Box(
@@ -542,6 +565,7 @@ fun ReviewSection(
 
                 if (overflows) {
                     Spacer(Modifier.height(8.dp))
+                    val moreInteraction = rememberFocusInteraction()
                     Text(
                         text = if (expanded) {
                             stringResource(R.string.review_show_less)
@@ -551,7 +575,14 @@ fun ReviewSection(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = tokens.colors.textPrimary,
-                        modifier = Modifier.clickable { expanded = !expanded },
+                        modifier = Modifier
+                            .adaptiveTextFocus(moreInteraction)
+                            .clickable(
+                                interactionSource = moreInteraction,
+                                indication = LocalIndication.current,
+                                onClick = { expanded = !expanded },
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
             }

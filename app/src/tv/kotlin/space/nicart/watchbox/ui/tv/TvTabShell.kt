@@ -90,40 +90,47 @@ fun TvTabShell(
     // Returning from a provider or extension page must not reset Short/Reels to Home.
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
     var railFocused by remember { mutableStateOf(false) }
+    // Remember whether the user was inside the content pane before navigating to Detail,
+    // so pressing Back restores focus into the content pane instead of resetting to the rail/Home.
+    var lastFocusInContent by rememberSaveable { mutableStateOf(false) }
     val stateHolder = rememberSaveableStateHolder()
 
     val railFocusRequester = remember { FocusRequester() }
+    val selectedRailItemFocusRequester = remember { FocusRequester() }
     val contentFocusRequester = remember { FocusRequester() }
 
-    /**
-     * Re-homes focus after a tab switch.
-     *
-     * Selecting a tab replaces the content subtree, which disposes whatever held
-     * focus. Compose does not re-home it, so focus is simply lost and the remote goes
-     * dead until a direction press happens to land somewhere.
-     *
-     * Keyed on the tab alone. An earlier version also keyed on a pending flag and
-     * cleared it before requesting, which re-ran the effect with the flag already
-     * false - so the request never happened.
-     *
-     * The frame wait matters: the requester has no node attached until the new tab has
-     * composed, and requesting before then throws.
-     */
     var shellHasFocus by remember { mutableStateOf(false) }
 
-    // Retried until it succeeds. A single attempt keyed on the tab is not enough: the
-    // requester is detached while the content subtree is being replaced, so the
-    // request fails silently and focus stays lost - which leaves the remote dead.
+    // Re-home focus when the shell has no focus (cold start, tab switch, or Back from Detail).
+    // If the user was in content (e.g. Explore -> Detail -> Back), give the content pane first
+    // chance to reclaim focus on its saved card; otherwise focus the currently *selected* rail
+    // item (never jumping back to Home).
     LaunchedEffect(selectedTab, shellHasFocus) {
         if (shellHasFocus) return@LaunchedEffect
 
+        if (lastFocusInContent) {
+            // Give content screens with exact-card focus restoration (e.g. Explore -> Detail -> Back)
+            // a few frames to claim focus on their saved card before falling back to the generic
+            // first focusable inside the content pane.
+            repeat(4) {
+                withFrameNanos { }
+                if (shellHasFocus) return@LaunchedEffect
+            }
+            repeat(CONTENT_REFOCUS_ATTEMPTS) {
+                withFrameNanos { }
+                if (shellHasFocus) return@LaunchedEffect
+                runCatching { contentFocusRequester.requestFocus() }
+                if (shellHasFocus) return@LaunchedEffect
+                delay(REFOCUS_RETRY_MS)
+            }
+        }
+
         repeat(REFOCUS_ATTEMPTS) {
             withFrameNanos { }
+            if (shellHasFocus) return@LaunchedEffect
+            runCatching { selectedRailItemFocusRequester.requestFocus() }
+            if (shellHasFocus) return@LaunchedEffect
             runCatching { railFocusRequester.requestFocus() }
-
-            // Checked against observed focus, not the call's return value:
-            // requestFocus reports success even when the target has no node yet, so
-            // trusting it stops the retry loop while focus is still nowhere.
             if (shellHasFocus) return@LaunchedEffect
             delay(REFOCUS_RETRY_MS)
         }
@@ -132,8 +139,9 @@ fun TvTabShell(
     // The source picker owns Back while open. Other top-level sections return Home;
     // Back on Home is left to Android, regardless of whether the rail has focus.
     BackHandler(enabled = selectedTab.backDestination() != null && !pickerOpen) {
+        lastFocusInContent = false
         selectedTab = selectedTab.backDestination() ?: AppTab.HOME
-        runCatching { railFocusRequester.requestFocus() }
+        runCatching { selectedRailItemFocusRequester.requestFocus() }
     }
 
     // The rail overlays the content rather than sitting beside it in a Row. A
@@ -160,10 +168,11 @@ fun TvTabShell(
                 .fillMaxSize()
                 .offset(x = contentShift)
                 .focusRequester(contentFocusRequester)
+                .onFocusChanged { if (it.hasFocus) lastFocusInContent = true }
                 .focusGroup()
-                // Declared so leaving the content finds the rail regardless of what
-                // the content's leftmost item happens to be.
-                .focusProperties { left = railFocusRequester },
+                // Pressing Left from content lands on the currently selected rail tab,
+                // never jumping back to Home.
+                .focusProperties { left = selectedRailItemFocusRequester },
         ) {
             stateHolder.SaveableStateProvider(selectedTab.name) {
                 content(selectedTab) { selectedTab = it }
@@ -175,7 +184,10 @@ fun TvTabShell(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .focusRequester(railFocusRequester)
-                .onFocusChanged { railFocused = it.hasFocus }
+                .onFocusChanged {
+                    railFocused = it.hasFocus
+                    if (it.hasFocus) lastFocusInContent = false
+                }
                 .focusGroup()
                 // Explicit, because the rail overlays the content rather than sitting
                 // beside it: there is nothing to the rail's right geometrically, so
@@ -184,10 +196,14 @@ fun TvTabShell(
         ) {
             WbNavigationRail(
                 selected = selectedTab,
-                onSelect = { selectedTab = it },
+                onSelect = {
+                    lastFocusInContent = false
+                    selectedTab = it
+                },
                 expanded = railFocused,
                 updateCounts = extensionUpdateCounts,
                 tabs = appTabs(showShortReels = true),
+                selectedItemFocusRequester = selectedRailItemFocusRequester,
                 footer = if (selectedTab == AppTab.SHORT_REELS) null else { expanded ->
                     TvRailSourceButton(
                         source = selectedSource,
@@ -225,7 +241,8 @@ fun TvTabShell(
  */
 val TV_CONTENT_START = 88.dp
 
-/** Frames to keep retrying the focus claim after a tab switch. */
+/** Frames to keep retrying the focus claim after a tab switch or Back navigation. */
+private const val CONTENT_REFOCUS_ATTEMPTS = 6
 private const val REFOCUS_ATTEMPTS = 10
 private const val REFOCUS_RETRY_MS = 50L
 

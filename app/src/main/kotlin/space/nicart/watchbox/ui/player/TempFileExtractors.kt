@@ -34,6 +34,7 @@ internal class TempFileExtractorsFactory(
 
     private val delegate = DefaultExtractorsFactory()
         .setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+        .setSubtitleParserFactory(LibassSubtitleParserFactory)
 
     override fun createExtractors(): Array<Extractor> =
         delegate.createExtractors().map { EstimatedSeekExtractor(it, totalBytes) }.toTypedArray()

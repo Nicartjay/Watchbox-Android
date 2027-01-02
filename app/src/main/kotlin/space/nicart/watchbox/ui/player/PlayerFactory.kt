@@ -1,6 +1,7 @@
 package space.nicart.watchbox.ui.player
 
 import android.content.Context
+import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.MimeTypes
@@ -10,9 +11,11 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import okhttp3.OkHttpClient
 import space.nicart.watchbox.domain.StreamOption
@@ -71,6 +74,7 @@ object PlayerFactory {
          * engine: given nothing, it behaves exactly as it did before downloads existed.
          */
         cacheWrapper: ((androidx.media3.datasource.DataSource.Factory) -> androidx.media3.datasource.DataSource.Factory)? = null,
+        embeddedAssBridge: LibassEmbeddedBridge? = null,
         onMediaSourceFactory: (DefaultMediaSourceFactory) -> Unit = {},
     ): ExoPlayer {
         val httpFactory = OkHttpDataSource.Factory { request -> okHttp.newCall(request) }
@@ -114,13 +118,30 @@ object PlayerFactory {
                 .build()
         }
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory).apply {
+            if (embeddedAssBridge != null) {
+                setSubtitleParserFactory(LibassSubtitleParserFactory)
+            }
+        }
         onMediaSourceFactory(mediaSourceFactory)
 
         // The FFmpeg extension renderer only takes a track the platform decoders cannot:
         // EXTENSION_RENDERER_MODE_ON ranks it after MediaCodec, so hardware decoding is kept
         // wherever it exists. Decoder fallback lets a failing hardware decoder hand over too.
-        val renderersFactory = DefaultRenderersFactory(context)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildTextRenderers(
+                context: Context,
+                output: TextOutput,
+                outputLooper: Looper,
+                extensionRendererMode: Int,
+                out: ArrayList<Renderer>,
+            ) {
+                if (embeddedAssBridge != null) {
+                    out.add(LibassEmbeddedTextRenderer(embeddedAssBridge))
+                }
+                super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+            }
+        }
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
 
@@ -156,7 +177,7 @@ object PlayerFactory {
     ): MediaItem {
         val subtitleConfigs = subtitles.map { subtitle ->
             MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(subtitle.url))
-                .setMimeType(subtitleMimeType(subtitle.url))
+                .setMimeType(subtitleMimeType(subtitle.url, subtitle.label))
                 .setLanguage(subtitle.language.takeIf { it.isNotBlank() })
                 .setLabel(subtitle.label)
                 .build()
@@ -265,22 +286,26 @@ internal fun adaptiveMimeType(url: String): String? {
  * WebVTT, so the track appears in the picker but every cue fails to parse. Extensions can append
  * `#.srt`; the host check also supports already-installed builds without that hint.
  */
-internal fun subtitleMimeType(url: String): String {
-    val path = url.substringBefore('#').substringBefore('?').lowercase()
+internal fun subtitleMimeType(url: String, label: String = ""): String {
+    val withoutFragment = url.substringBefore('#')
+    val path = withoutFragment.substringBefore('?').lowercase()
+    val query = withoutFragment.substringAfter('?', "").lowercase()
     val hint = url.substringAfter('#', "").substringBefore('?').lowercase()
+    val lowerLabel = label.lowercase()
+
+    fun hasFormatToken(ext: String): Boolean =
+        path.endsWith(".$ext") ||
+            hint.endsWith(".$ext") ||
+            query.contains(".$ext") ||
+            Regex("""(?:^|[&?])(?:format|ext|type|sub_format)=$ext(?:&|$)""").containsMatchIn(query) ||
+            Regex("""(?:\.$ext\b|\b$ext\b)""").containsMatchIn(lowerLabel)
+
     return when {
-        path.endsWith(".vtt") || hint.endsWith(".vtt") -> MimeTypes.TEXT_VTT
-        path.endsWith(".srt") ||
-            hint.endsWith(".srt") ||
+        hasFormatToken("ass") || hasFormatToken("ssa") -> MimeTypes.TEXT_SSA
+        hasFormatToken("vtt") -> MimeTypes.TEXT_VTT
+        hasFormatToken("srt") ||
             path.startsWith("https://subs.wing.st/sub/") -> MimeTypes.APPLICATION_SUBRIP
-        path.endsWith(".ass") ||
-            path.endsWith(".ssa") ||
-            hint.endsWith(".ass") ||
-            hint.endsWith(".ssa") -> MimeTypes.TEXT_SSA
-        path.endsWith(".ttml") ||
-            path.endsWith(".dfxp") ||
-            hint.endsWith(".ttml") ||
-            hint.endsWith(".dfxp") -> MimeTypes.APPLICATION_TTML
+        hasFormatToken("ttml") || hasFormatToken("dfxp") -> MimeTypes.APPLICATION_TTML
         // Most sources serve WebVTT without an extension.
         else -> MimeTypes.TEXT_VTT
     }

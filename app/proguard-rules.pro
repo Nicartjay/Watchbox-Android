@@ -118,6 +118,10 @@
 # cover most of it, but the @Serializable classes themselves must survive so
 # their generated serializers can be reflected.
 -keepattributes *Annotation*, InnerClasses, Signature, RuntimeVisible*
+
+# ------------------------------------------------- libass (ass-kt JNI)
+# libasskt.so looks up AssFrame, AssTex, AssEvent, AssRender, AssTrack, and Ass via JNI.
+-keep class io.github.peerless2012.ass.** { *; }
 -dontnote kotlinx.serialization.**
 
 -if @kotlinx.serialization.Serializable class **

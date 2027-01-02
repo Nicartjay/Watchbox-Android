@@ -19,6 +19,7 @@ androidx-media3 = "1.6.1"
 # builds are compiled against Media3 1.6.1 but their POM declares 1.7.1, so the app excludes
 # those transitive modules and keeps its own 1.6.1 set.
 media3-ffmpeg-decoder = "1.6.1+2"
+ass-kt = "0.5.1"
 androidx-palette = "1.0.0"
 
 # Video download muxer. jmir1's fork is the one the Aniyomi family uses; the upstream
@@ -98,6 +99,7 @@ media3-session = { module = "androidx.media3:media3-session", version.ref = "and
 media3-common = { module = "androidx.media3:media3-common", version.ref = "androidx-media3" }
 media3-decoder = { module = "androidx.media3:media3-decoder", version.ref = "androidx-media3" }
 media3-ffmpeg-decoder = { module = "org.jellyfin.media3:media3-ffmpeg-decoder", version.ref = "media3-ffmpeg-decoder" }
+ass-kt = { module = "io.github.peerless2012:ass-kt", version.ref = "ass-kt" }
 
 # Coil
 coil-compose = { module = "io.coil-kt:coil-compose", version.ref = "coil" }

@@ -96,6 +96,14 @@ fun TvApp(container: AppContainer, modifier: Modifier = Modifier) {
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     val openDownloadsSignal by container.openDownloadsRequestCount.collectAsStateWithLifecycle()
 
+    // Collected above NavHost so returning from Detail/Player never resets `appSettings`
+    // to `AppSettings()` for a frame (which previously unmounted TmdbHomeScreen and
+    // TmdbExploreScreen, wiping their scroll positions and back-focus targets).
+    val appSettings by container.store.settings
+        .collectAsStateWithLifecycle(initialValue = AppSettings())
+    val installedExtensions by container.extensionManager.installed
+        .collectAsStateWithLifecycle()
+
     androidx.compose.runtime.LaunchedEffect(openDownloadsSignal) {
         if (openDownloadsSignal > 0L) {
             navController.popBackStack(Routes.Tabs, inclusive = false)
@@ -119,6 +127,8 @@ fun TvApp(container: AppContainer, modifier: Modifier = Modifier) {
                     tab = tab,
                     container = container,
                     navController = navController,
+                    appSettings = appSettings,
+                    installedExtensions = installedExtensions,
                     onSelectTab = selectTab,
                 )
             }
@@ -415,16 +425,14 @@ private fun TvTabContent(
     tab: AppTab,
     container: AppContainer,
     navController: NavHostController,
+    appSettings: AppSettings,
+    installedExtensions: List<space.nicart.watchbox.extension.model.Extension.Installed>,
     onSelectTab: (AppTab) -> Unit,
 ) {
     val openAnime: (AnimeCard) -> Unit = { navController.openAnime(it) }
 
     when (tab) {
         AppTab.HOME -> {
-            val appSettings by container.store.settings
-                .collectAsStateWithLifecycle(initialValue = AppSettings())
-            val installedExtensions by container.extensionManager.installed
-                .collectAsStateWithLifecycle()
             val rentaroSource = remember(installedExtensions) { findRentaroSource(installedExtensions) }
 
             if (appSettings.tmdbExclusiveHome && rentaroSource != null) {
@@ -574,10 +582,6 @@ private fun TvTabContent(
         }
 
         AppTab.BROWSE, AppTab.SHORT_REELS -> {
-            val appSettings by container.store.settings
-                .collectAsStateWithLifecycle(initialValue = AppSettings())
-            val installedExtensions by container.extensionManager.installed
-                .collectAsStateWithLifecycle()
             val rentaroSource = remember(installedExtensions) { findRentaroSource(installedExtensions) }
             if (appSettings.tmdbExclusiveHome && rentaroSource != null) {
                 if (tab == AppTab.BROWSE) {

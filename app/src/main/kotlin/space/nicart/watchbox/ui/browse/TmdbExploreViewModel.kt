@@ -74,6 +74,15 @@ class TmdbExploreViewModel(
     private var openMdbListJob: Job? = null
     private val mdbRowJobs = HashMap<Long, Job>()
 
+    /**
+     * Exact card key opened in Detail, kept outside [uiState] so recording it on click
+     * does not trigger a recomposition/focus-restore before navigation leaves Explore.
+     * Read once on re-entry when returning from Detail via Back.
+     */
+    @Volatile
+    var lastOpenedCardKey: String? = null
+        private set
+
     init {
         viewModelScope.launch {
             store.settings
@@ -93,6 +102,14 @@ class TmdbExploreViewModel(
         loadActiveView()
     }
 
+    fun rememberOpenedCard(cardKey: String) {
+        lastOpenedCardKey = cardKey
+    }
+
+    fun clearOpenedCard() {
+        lastOpenedCardKey = null
+    }
+
     fun selectCollection(collection: SourceCollection) {
         val target = if (collection == SourceCollection.SHORT_REELS) {
             SourceCollection.SHORT_REELS
@@ -105,12 +122,14 @@ class TmdbExploreViewModel(
 
     fun selectMode(mode: TmdbBrowseMode) {
         if (_uiState.value.mode == mode) return
+        lastOpenedCardKey = null
         _uiState.value = _uiState.value.copy(mode = mode)
         loadActiveView()
     }
 
     fun selectAnimeTab(tab: TmdbAnimeBrowseTab) {
         if (_uiState.value.animeTab == tab) return
+        lastOpenedCardKey = null
         _uiState.value = _uiState.value.copy(animeTab = tab)
         if (_uiState.value.mode == TmdbBrowseMode.ANIME) {
             loadActiveView()

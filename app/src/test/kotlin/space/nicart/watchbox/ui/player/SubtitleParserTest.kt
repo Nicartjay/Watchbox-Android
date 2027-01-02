@@ -2,6 +2,7 @@ package space.nicart.watchbox.ui.player
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -99,13 +100,82 @@ class SubtitleParserTest {
     }
 
     @Test
-    fun `ass and ssa yield nothing so the player keeps rendering`() {
-        // Returning an empty list is the signal to fall back; a partial parse would show
-        // some lines and silently drop others.
-        val ass = "[Script Info]\nTitle: x\n\n[Events]\n" +
-            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello"
+    fun `ass and ssa dialogue lines are parsed cleanly with commas and line breaks`() {
+        val ass = """
+            [Script Info]
+            Title: Anime Episode
 
-        assertTrue(SubtitleParser.parse(ass).isEmpty())
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Translator note
+            Dialogue: 0,0:00:01.50,0:00:03.25,Default,,0,0,0,,{\an8\pos(640,50)}Hello, world!\NSecond\hline
+        """.trimIndent()
+
+        val parsed = SubtitleParser.parseWithFormat(ass)
+        assertEquals(SubtitleFormat.ASS, parsed.format)
+        assertEquals(1, parsed.cues.size)
+        assertEquals(1_500L, parsed.cues[0].startMs)
+        assertEquals(3_250L, parsed.cues[0].endMs)
+        assertEquals("Hello, world!\nSecond line", parsed.cues[0].text)
+    }
+
+    @Test
+    fun `ass vector drawing commands and leaked coordinate numbers are stripped`() {
+        val ass = """
+            [Script Info]
+            ScriptType: v4.00+
+
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:01.00,0:00:04.00,Sign,,0,0,0,,{\an7\pos(0,0)\p1}m 0 0 l 120 0 120 40 0 40{\p0}
+            Dialogue: 0,0:00:02.00,0:00:05.00,Sign,,0,0,0,,{\p2}m -15 0 b 10 20 30 40 50 60
+            Dialogue: 0,0:00:03.00,0:00:06.00,Default,,0,0,0,,{\p1}m 0 0 l 20 0 20 20{\p0}Real dialogue
+        """.trimIndent()
+
+        val cues = SubtitleParser.parse(ass)
+        assertEquals(1, cues.size)
+        assertEquals("Real dialogue", cues[0].text)
+
+        // Also catch raw drawing paths emitted by Media3 SsaParser after it strips {\p1}
+        assertNull(SubtitleParser.sanitizeCueText("m 0 0 l 120 0 120 40 0 40"))
+        assertNull(SubtitleParser.sanitizeCueText("m -15.5 0 b 10 20 30 40 50 60 c"))
+        assertEquals("Wait 5 minutes", SubtitleParser.sanitizeCueText("Wait 5 minutes"))
+        assertEquals("2026", SubtitleParser.sanitizeCueText("2026"))
+
+        // Unclosed {\p1} on line 1 of a merged SRT cue must NOT swallow English text on line 2.
+        assertEquals(
+            "ID: Greed (Lv: 73.0%)",
+            SubtitleParser.sanitizeCueText("{\\p1}m 0 0 l 200 0 200 80 0 80\nID: Greed (Lv: 73.0%)"),
+        )
+    }
+
+    @Test
+    fun `ass duplicate glow and shadow layers are deduplicated`() {
+        val ass = """
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:01.00,0:00:03.00,Glow,,0,0,0,,{\blur5}Attack!
+            Dialogue: 1,0:00:01.00,0:00:03.00,Main,,0,0,0,,Attack!
+        """.trimIndent()
+
+        val cues = SubtitleParser.parse(ass)
+        assertEquals(1, cues.size)
+        assertEquals("Attack!", cues[0].text)
+    }
+
+    @Test
+    fun `ass custom format column order is respected`() {
+        val ass = """
+            [Events]
+            Format: Start, End, Text
+            Dialogue: 0:00:10.00,0:00:12.50,Reordered columns
+        """.trimIndent()
+
+        val cues = SubtitleParser.parse(ass)
+        assertEquals(1, cues.size)
+        assertEquals(10_000L, cues[0].startMs)
+        assertEquals(12_500L, cues[0].endMs)
+        assertEquals("Reordered columns", cues[0].text)
     }
 
     @Test

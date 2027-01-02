@@ -76,24 +76,39 @@ class FfmpegDownloader(private val context: Context) {
         target.parentFile?.mkdirs()
         if (target.exists()) target.delete()
 
-        val args = arrayOf(
-            "-allowed_extensions", "ALL",
-            "-protocol_whitelist", "file,crypto,data",
-            "-i", localPlaylist.absolutePath,
-            "-map", "0:v",
-            "-map", "0:a?",
-            "-map", "0:s?",
-            "-c:v", "copy",
-            "-c:a", "copy",
-            "-c:s", "srt",
-            "-f", "matroska",
-            "-y", target.absolutePath,
-        )
-
-        executeSession(key, args, target) { written, percent ->
+        val copyArgs = buildLocalHlsRemuxArgs(localPlaylist, target, copySubtitles = true)
+        if (executeSession(key, copyArgs, target) { written, percent ->
+                onProgress(written, (percent / 100f).coerceIn(0f, 1f))
+            }
+        ) {
+            return@withContext true
+        }
+        // Fallback for streams carrying subtitle codecs Matroska cannot stream-copy (e.g. mov_text).
+        currentCoroutineContext().ensureActive()
+        if (target.exists()) target.delete()
+        val srtArgs = buildLocalHlsRemuxArgs(localPlaylist, target, copySubtitles = false)
+        executeSession(key, srtArgs, target) { written, percent ->
             onProgress(written, (percent / 100f).coerceIn(0f, 1f))
         }
     }
+
+    internal fun buildLocalHlsRemuxArgs(
+        localPlaylist: File,
+        target: File,
+        copySubtitles: Boolean = true,
+    ): Array<String> = arrayOf(
+        "-allowed_extensions", "ALL",
+        "-protocol_whitelist", "file,crypto,data",
+        "-i", localPlaylist.absolutePath,
+        "-map", "0:v",
+        "-map", "0:a?",
+        "-map", "0:s?",
+        "-c:v", "copy",
+        "-c:a", "copy",
+        "-c:s", if (copySubtitles) "copy" else "srt",
+        "-f", "matroska",
+        "-y", target.absolutePath,
+    )
 
     private suspend fun executeSession(
         key: String,
@@ -218,10 +233,19 @@ class FfmpegDownloader(private val context: Context) {
             args += listOf("-map", "${subtitleTracks.size + i + 1}:a?")
         }
 
+        // Matroska natively supports copying ASS/SSA, SubRip, WebVTT, PGS, and VobSub tracks
+        // losslessly — converting to `srt` strips ASS vector masks, positioning, and signs.
+        // Only fall back to `srt` for MP4 containers whose `mov_text` (tx3g) codec cannot be
+        // stream-copied into Matroska.
+        val isMp4Input = stream.url.substringBefore('?').substringBefore('#')
+            .lowercase()
+            .let { it.endsWith(".mp4") || it.endsWith(".m4v") || it.endsWith(".mov") }
+        val subtitleCodec = if (isMp4Input && subtitleTracks.isEmpty()) "srt" else "copy"
+
         args += listOf(
             "-c:v", "copy",
             "-c:a", "copy",
-            "-c:s", "srt",
+            "-c:s", subtitleCodec,
             "-f", "matroska",
         )
 

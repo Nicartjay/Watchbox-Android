@@ -58,4 +58,24 @@ class SubtitleMimeTypeTest {
             subtitleMimeType("https://example.test/subtitle.ass?token=abc"),
         )
     }
+
+    @Test
+    fun `ass and ssa hints in query params and labels are recognised`() {
+        assertEquals(
+            MimeTypes.TEXT_SSA,
+            subtitleMimeType("https://example.test/download?id=99&format=ass"),
+        )
+        assertEquals(
+            MimeTypes.TEXT_SSA,
+            subtitleMimeType("https://example.test/download?file=ep01.ssa&sig=xyz"),
+        )
+        assertEquals(
+            MimeTypes.TEXT_SSA,
+            subtitleMimeType("https://example.test/sub/12345", label = "English (ASS)"),
+        )
+        assertEquals(
+            MimeTypes.APPLICATION_SUBRIP,
+            subtitleMimeType("https://example.test/download?ext=srt"),
+        )
+    }
 }

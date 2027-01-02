@@ -50,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -72,6 +74,7 @@ import space.nicart.watchbox.core.ui.LocalReduceMotion
 import space.nicart.watchbox.core.ui.WbMotion
 import space.nicart.watchbox.core.ui.WbTokens
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.adaptiveTextFocus
 import space.nicart.watchbox.core.ui.cinemaPressScale
 import space.nicart.watchbox.core.ui.cinemaSharedElement
 import space.nicart.watchbox.core.ui.liquidGlass
@@ -232,16 +235,18 @@ fun WbShelfHeader(
         )
 
         if (onViewAll != null) {
+            val pillShape = RoundedCornerShape(999.dp)
             Box(
                 modifier = Modifier
                     .defaultMinSize(minHeight = 40.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .adaptiveTextFocus(interaction, pillShape)
+                    .clip(pillShape)
                     .clickable(
                         interactionSource = interaction,
                         indication = LocalIndication.current,
                         onClick = onViewAll,
                     )
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 Text(
@@ -287,6 +292,8 @@ fun WbPosterCard(
     sharedElementKey: String? = null,
     /** Secondary caption below the poster: genre, year, or source name. */
     subtitle: String? = null,
+    /** Optional FocusRequester attached directly to the poster box for back-focus restoration. */
+    posterFocusRequester: FocusRequester? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val posterScale = LocalPosterScale.current
@@ -304,6 +311,13 @@ fun WbPosterCard(
         val artworkModifier = Modifier
             .fillMaxWidth()
             .aspectRatio(aspectRatio)
+            .then(
+                if (posterFocusRequester != null) {
+                    Modifier.focusRequester(posterFocusRequester)
+                } else {
+                    Modifier
+                },
+            )
             .adaptiveFocus(interaction, cardShape)
             .cinemaPressScale(interaction)
             .then(

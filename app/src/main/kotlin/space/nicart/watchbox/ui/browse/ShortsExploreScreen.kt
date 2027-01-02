@@ -72,6 +72,7 @@ import space.nicart.watchbox.core.ui.LocalPosterScale
 import space.nicart.watchbox.core.ui.LocalReduceMotion
 import space.nicart.watchbox.core.ui.WbTokens
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.adaptiveTextFocus
 import space.nicart.watchbox.core.ui.cinemaPressScale
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.tvInitialFocus
@@ -819,14 +820,14 @@ private fun ShortsSectionHeader(
                 ),
                 color = tokens.colors.accent,
                 modifier = Modifier
-                    .adaptiveFocus(interaction, RoundedCornerShape(6.dp), scale = false)
-                    .clip(RoundedCornerShape(6.dp))
+                    .adaptiveTextFocus(interaction, RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(999.dp))
                     .clickable(
                         interactionSource = interaction,
                         indication = LocalIndication.current,
                         onClick = onAction,
                     )
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
     }

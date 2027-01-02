@@ -96,6 +96,7 @@ import space.nicart.watchbox.core.ui.LocalReduceMotion
 import space.nicart.watchbox.core.ui.ScrollEdge
 import space.nicart.watchbox.core.ui.WbMotion
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.adaptiveTextFocus
 import space.nicart.watchbox.core.ui.cinemaPressScale
 import space.nicart.watchbox.core.ui.cinemaSharedElement
 import space.nicart.watchbox.core.ui.liquidGlass
@@ -1613,7 +1614,7 @@ internal fun StudioLogoRow(
         val itemModifier = if (onStudioClick != null) {
             val interaction = rememberFocusInteraction()
             Modifier
-                .adaptiveFocus(interaction, itemShape, scale = false)
+                .adaptiveTextFocus(interaction, itemShape)
                 .cinemaPressScale(interaction)
                 .clip(itemShape)
                 .clickable(
@@ -1621,7 +1622,7 @@ internal fun StudioLogoRow(
                     indication = LocalIndication.current,
                     onClick = { onStudioClick(studio) },
                 )
-                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
         } else {
             Modifier
         }

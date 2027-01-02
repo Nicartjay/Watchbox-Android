@@ -7,10 +7,12 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -78,13 +80,16 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,10 +117,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import space.nicart.watchbox.R
+import space.nicart.watchbox.core.ui.LocalLayoutMetrics
 import space.nicart.watchbox.core.ui.LocalPosterScale
 import space.nicart.watchbox.core.ui.LocalReduceMotion
+import space.nicart.watchbox.core.ui.TvStableBringIntoViewSpec
 import space.nicart.watchbox.core.ui.WbMotion
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.adaptiveTextFocus
 import space.nicart.watchbox.core.ui.cinemaPressScale
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.wb
@@ -180,6 +188,23 @@ fun TmdbExploreScreen(
     val tokens = MaterialTheme.wb
     val posterScale = LocalPosterScale.current
     var filterSheetOpen by remember { mutableStateOf(false) }
+
+    // Capture the card key opened before leaving for Detail once per mount so clicking a
+    // card never fires restoration on exit, while returning via Back restores focus straight
+    // onto that exact poster.
+    var lastOpenedCardKey by remember(viewModel) { mutableStateOf(viewModel.lastOpenedCardKey) }
+    val clearRestoredCard: () -> Unit = remember(viewModel) {
+        {
+            lastOpenedCardKey = null
+            viewModel.clearOpenedCard()
+        }
+    }
+    val openCard: (AnimeCard) -> Unit = remember(viewModel, onOpenAnime) {
+        { card ->
+            viewModel.rememberOpenedCard(card.key)
+            onOpenAnime(card)
+        }
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val horizontalPadding = sectionHorizontalPadding(maxWidth)
@@ -340,12 +365,14 @@ fun TmdbExploreScreen(
                                     posterMinWidth = posterMinWidth,
                                     posterWidth = PosterMetrics.Width * posterScale,
                                     horizontalPadding = horizontalPadding,
+                                    lastOpenedCardKey = lastOpenedCardKey,
+                                    onRestoredCardFocus = clearRestoredCard,
                                     onSaveKey = viewModel::saveMdblistApiKey,
                                     onRetryLists = viewModel::retryMdbLists,
                                     onEnsureRowLoaded = viewModel::ensureMdbRowLoaded,
                                     onOpenList = viewModel::openMdbList,
                                     onCloseOpenList = viewModel::closeOpenMdbList,
-                                    onOpenAnime = onOpenAnime,
+                                    onOpenAnime = openCard,
                                 )
                             }
 
@@ -353,7 +380,9 @@ fun TmdbExploreScreen(
                                 TmdbScheduleTimeline(
                                     state = state,
                                     horizontalPadding = horizontalPadding,
-                                    onOpenAnime = onOpenAnime,
+                                    lastOpenedCardKey = lastOpenedCardKey,
+                                    onRestoredCardFocus = clearRestoredCard,
+                                    onOpenAnime = openCard,
                                     onRetry = viewModel::retry,
                                 )
                             }
@@ -363,7 +392,9 @@ fun TmdbExploreScreen(
                                     state = state,
                                     posterMinWidth = posterMinWidth,
                                     horizontalPadding = horizontalPadding,
-                                    onOpenAnime = onOpenAnime,
+                                    lastOpenedCardKey = lastOpenedCardKey,
+                                    onRestoredCardFocus = clearRestoredCard,
+                                    onOpenAnime = openCard,
                                     onLoadMore = viewModel::loadNextPage,
                                     onRetry = viewModel::retry,
                                 )
@@ -587,19 +618,19 @@ private fun TmdbBrowseModeStrip(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .adaptiveFocus(interaction, RoundedCornerShape(8.dp), scale = false)
-                        .clip(RoundedCornerShape(8.dp))
+                        .adaptiveTextFocus(interaction, RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(999.dp))
                         .clickable(
                             interactionSource = interaction,
                             indication = LocalIndication.current,
                             onClick = { onSelect(mode) },
                         )
-                        .padding(top = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(vertical = 2.dp),
                     ) {
                         Icon(
                             imageVector = icon,
@@ -660,14 +691,14 @@ private fun TmdbAnimeTabChipRow(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .adaptiveFocus(interaction, RoundedCornerShape(6.dp), scale = false)
-                        .clip(RoundedCornerShape(6.dp))
+                        .adaptiveTextFocus(interaction, RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(999.dp))
                         .clickable(
                             interactionSource = interaction,
                             indication = LocalIndication.current,
                             onClick = { onSelect(tab) },
                         )
-                        .padding(top = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = label,
@@ -677,7 +708,7 @@ private fun TmdbAnimeTabChipRow(
                         ),
                         color = if (isSelected) tokens.colors.accent else tokens.colors.textMuted,
                         maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(vertical = 2.dp),
                     )
                     Box(
                         modifier = Modifier
@@ -716,14 +747,14 @@ private fun ScheduleDayChipRow(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .adaptiveFocus(interaction, RoundedCornerShape(8.dp), scale = false)
-                        .clip(RoundedCornerShape(8.dp))
+                        .adaptiveTextFocus(interaction, RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable(
                             interactionSource = interaction,
                             indication = LocalIndication.current,
                             onClick = { onSelect(day.dateIso) },
                         )
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
                     Text(
                         text = topTag,
@@ -844,14 +875,14 @@ private fun TmdbMobileFilterTriggerBar(
                 fontWeight = FontWeight.SemiBold,
                 color = tokens.colors.accent,
                 modifier = Modifier
-                    .adaptiveFocus(resetInteraction, RoundedCornerShape(8.dp), scale = false)
-                    .clip(RoundedCornerShape(8.dp))
+                    .adaptiveTextFocus(resetInteraction, RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(999.dp))
                     .clickable(
                         interactionSource = resetInteraction,
                         indication = LocalIndication.current,
                         onClick = onReset,
                     )
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
     }
@@ -869,14 +900,18 @@ private val TIMELINE_DOT_COLORS = listOf(
  * Left stacked 12h air time + episode tag | Center colored dot + fading vertical connector line |
  * Right rounded card with poster thumbnail, bold title, rating/meta line, and expandable synopsis.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TmdbScheduleTimeline(
     state: TmdbExploreUiState,
     horizontalPadding: Dp,
+    lastOpenedCardKey: String?,
+    onRestoredCardFocus: () -> Unit,
     onOpenAnime: (AnimeCard) -> Unit,
     onRetry: () -> Unit,
 ) {
     val tokens = MaterialTheme.wb
+    val metrics = LocalLayoutMetrics.current
     when {
         state.scheduleLoading -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -932,46 +967,83 @@ private fun TmdbScheduleTimeline(
                 if (!isToday) -1 else scheduleNowMarkerIndex(entries.map { it.first.airMillis }, nowMs)
             }
             val listState = rememberLazyListState()
-            LaunchedEffect(state.selectedScheduleDateIso, entries.size, isToday) {
-                if (isToday && entries.isNotEmpty() && nowMarkerIndex > 0) {
+            val restoreFocusRequester = remember { FocusRequester() }
+            val restoreTargetEntryIndex = remember(entries, lastOpenedCardKey) {
+                if (lastOpenedCardKey == null) -1 else entries.indexOfFirst { it.second.key == lastOpenedCardKey }
+            }
+            var initialScrollDate by rememberSaveable { mutableStateOf<String?>(null) }
+            LaunchedEffect(state.selectedScheduleDateIso, entries.size, isToday, lastOpenedCardKey) {
+                if (lastOpenedCardKey != null && restoreTargetEntryIndex >= 0) return@LaunchedEffect
+                val dateKey = state.selectedScheduleDateIso
+                if (isToday && entries.isNotEmpty() && nowMarkerIndex > 0 && initialScrollDate != dateKey) {
+                    initialScrollDate = dateKey
                     // Position right above the NOW indicator so the user sees current & upcoming shows first.
                     listState.scrollToItem((nowMarkerIndex - 1).coerceAtLeast(0))
                 }
             }
-
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(
-                    start = horizontalPadding,
-                    end = horizontalPadding,
-                    top = 10.dp,
-                    bottom = 28.dp + NavOverlayPadding,
-                ),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                entries.forEachIndexed { index, (slot, card) ->
-                    if (isToday && index == nowMarkerIndex) {
-                        item(key = "schedule-now-marker") {
-                            ScheduleNowMarkerRow(nowMs = nowMs)
-                        }
-                    }
-                    val dotColor = TIMELINE_DOT_COLORS[index % TIMELINE_DOT_COLORS.size]
-                    val isNextUp = isToday && index == nowMarkerIndex
-                    item(key = "${slot.id}-${card.key}") {
-                        ScheduleTimelineRow(
-                            slot = slot,
-                            card = card,
-                            nowMs = nowMs,
-                            dotColor = dotColor,
-                            isNextUp = isNextUp,
-                            isLast = index == entries.lastIndex && !(isToday && nowMarkerIndex == entries.size),
-                            onOpen = { onOpenAnime(card) },
-                        )
+            LaunchedEffect(metrics.isFocusDriven, lastOpenedCardKey, restoreTargetEntryIndex) {
+                if (!metrics.isFocusDriven || lastOpenedCardKey == null || restoreTargetEntryIndex < 0) {
+                    return@LaunchedEffect
+                }
+                val itemIndex = if (isToday && nowMarkerIndex in 0..restoreTargetEntryIndex) {
+                    restoreTargetEntryIndex + 1
+                } else {
+                    restoreTargetEntryIndex
+                }
+                val isVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == itemIndex }
+                if (!isVisible) {
+                    listState.scrollToItem(itemIndex)
+                }
+                for (attempt in 0 until 6) {
+                    withFrameNanos { }
+                    if (runCatching { restoreFocusRequester.requestFocus() }.getOrDefault(false)) {
+                        onRestoredCardFocus()
+                        break
                     }
                 }
-                if (isToday && nowMarkerIndex == entries.size) {
-                    item(key = "schedule-now-marker-end") {
-                        ScheduleNowMarkerRow(nowMs = nowMs)
+            }
+
+            val bringIntoViewSpec = if (metrics.isFocusDriven) {
+                TvStableBringIntoViewSpec
+            } else {
+                LocalBringIntoViewSpec.current
+            }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        start = horizontalPadding,
+                        end = horizontalPadding,
+                        top = 10.dp,
+                        bottom = 28.dp + NavOverlayPadding,
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    entries.forEachIndexed { index, (slot, card) ->
+                        if (isToday && index == nowMarkerIndex) {
+                            item(key = "schedule-now-marker") {
+                                ScheduleNowMarkerRow(nowMs = nowMs)
+                            }
+                        }
+                        val dotColor = TIMELINE_DOT_COLORS[index % TIMELINE_DOT_COLORS.size]
+                        val isNextUp = isToday && index == nowMarkerIndex
+                        item(key = "${slot.id}-${card.key}") {
+                            ScheduleTimelineRow(
+                                slot = slot,
+                                card = card,
+                                nowMs = nowMs,
+                                dotColor = dotColor,
+                                isNextUp = isNextUp,
+                                isLast = index == entries.lastIndex && !(isToday && nowMarkerIndex == entries.size),
+                                cardFocusRequester = if (card.key == lastOpenedCardKey) restoreFocusRequester else null,
+                                onOpen = { onOpenAnime(card) },
+                            )
+                        }
+                    }
+                    if (isToday && nowMarkerIndex == entries.size) {
+                        item(key = "schedule-now-marker-end") {
+                            ScheduleNowMarkerRow(nowMs = nowMs)
+                        }
                     }
                 }
             }
@@ -1080,6 +1152,7 @@ private fun ScheduleTimelineRow(
     dotColor: Color,
     isNextUp: Boolean,
     isLast: Boolean,
+    cardFocusRequester: FocusRequester? = null,
     onOpen: () -> Unit,
 ) {
     val tokens = MaterialTheme.wb
@@ -1197,6 +1270,7 @@ private fun ScheduleTimelineRow(
                 .weight(1f)
                 .padding(bottom = if (isLast) 4.dp else 14.dp)
                 .animateContentSize()
+                .then(if (cardFocusRequester != null) Modifier.focusRequester(cardFocusRequester) else Modifier)
                 .adaptiveFocus(cardInteraction, cardShape, scale = false)
                 .cinemaPressScale(cardInteraction)
                 .clip(cardShape)
@@ -1410,12 +1484,15 @@ internal fun scheduleNowMarkerIndex(airMillisList: List<Long>, nowMs: Long): Int
  * - Curated community & personal list shelves loaded lazily as they scroll into view.
  * - Full `"Show all"` grid view for any opened list category.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TmdbMdbListsContent(
     state: TmdbExploreUiState,
     posterMinWidth: Dp,
     posterWidth: Dp,
     horizontalPadding: Dp,
+    lastOpenedCardKey: String?,
+    onRestoredCardFocus: () -> Unit,
     onSaveKey: (String) -> Unit,
     onRetryLists: () -> Unit,
     onEnsureRowLoaded: (listId: Long, force: Boolean) -> Unit,
@@ -1424,6 +1501,12 @@ private fun TmdbMdbListsContent(
     onOpenAnime: (AnimeCard) -> Unit,
 ) {
     val tokens = MaterialTheme.wb
+    val metrics = LocalLayoutMetrics.current
+    val bringIntoViewSpec = if (metrics.isFocusDriven) {
+        TvStableBringIntoViewSpec
+    } else {
+        LocalBringIntoViewSpec.current
+    }
 
     // 1. Setup prompt when MDBList API key has not been added yet
     if (state.mdblistApiKey.isBlank()) {
@@ -1616,24 +1699,49 @@ private fun TmdbMdbListsContent(
                 }
 
                 else -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = posterMinWidth),
-                        contentPadding = PaddingValues(
-                            start = horizontalPadding,
-                            end = horizontalPadding,
-                            top = 6.dp,
-                            bottom = 28.dp + NavOverlayPadding,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        gridItems(state.openMdbListItems, key = { it.key }) { card ->
-                            WbPosterCard(
-                                card = card,
-                                subtitle = card.year,
-                                onClick = { onOpenAnime(card) },
-                            )
+                    val openListGridState = rememberLazyGridState()
+                    val restoreFocusRequester = remember { FocusRequester() }
+                    val restoreIndex = remember(state.openMdbListItems, lastOpenedCardKey) {
+                        if (lastOpenedCardKey == null) -1
+                        else state.openMdbListItems.indexOfFirst { it.key == lastOpenedCardKey }
+                    }
+                    LaunchedEffect(metrics.isFocusDriven, lastOpenedCardKey, restoreIndex) {
+                        if (!metrics.isFocusDriven || lastOpenedCardKey == null || restoreIndex < 0) {
+                            return@LaunchedEffect
+                        }
+                        if (openListGridState.layoutInfo.visibleItemsInfo.none { it.index == restoreIndex }) {
+                            openListGridState.scrollToItem(restoreIndex)
+                        }
+                        for (attempt in 0 until 6) {
+                            withFrameNanos { }
+                            if (runCatching { restoreFocusRequester.requestFocus() }.getOrDefault(false)) {
+                                onRestoredCardFocus()
+                                break
+                            }
+                        }
+                    }
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
+                        LazyVerticalGrid(
+                            state = openListGridState,
+                            columns = GridCells.Adaptive(minSize = posterMinWidth),
+                            contentPadding = PaddingValues(
+                                start = horizontalPadding,
+                                end = horizontalPadding,
+                                top = 6.dp,
+                                bottom = 28.dp + NavOverlayPadding,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            gridItems(state.openMdbListItems, key = { it.key }) { card ->
+                                WbPosterCard(
+                                    card = card,
+                                    subtitle = card.year,
+                                    posterFocusRequester = if (card.key == lastOpenedCardKey) restoreFocusRequester else null,
+                                    onClick = { onOpenAnime(card) },
+                                )
+                            }
                         }
                     }
                 }
@@ -1679,7 +1787,32 @@ private fun TmdbMdbListsContent(
         }
 
         else -> {
+            val shelvesListState = rememberLazyListState()
+            val restoreFocusRequester = remember { FocusRequester() }
+            val restoreRowIndex = remember(state.mdbLists, state.mdbRowItems, lastOpenedCardKey) {
+                if (lastOpenedCardKey == null) -1
+                else state.mdbLists.indexOfFirst { meta ->
+                    state.mdbRowItems[meta.id]?.any { it.key == lastOpenedCardKey } == true
+                }
+            }
+            LaunchedEffect(metrics.isFocusDriven, lastOpenedCardKey, restoreRowIndex) {
+                if (!metrics.isFocusDriven || lastOpenedCardKey == null || restoreRowIndex < 0) {
+                    return@LaunchedEffect
+                }
+                if (shelvesListState.layoutInfo.visibleItemsInfo.none { it.index == restoreRowIndex }) {
+                    shelvesListState.scrollToItem(restoreRowIndex)
+                }
+                for (attempt in 0 until 6) {
+                    withFrameNanos { }
+                    if (runCatching { restoreFocusRequester.requestFocus() }.getOrDefault(false)) {
+                        onRestoredCardFocus()
+                        break
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
             LazyColumn(
+                state = shelvesListState,
                 contentPadding = PaddingValues(
                     top = 8.dp,
                     bottom = 28.dp + NavOverlayPadding,
@@ -1747,14 +1880,14 @@ private fun TmdbMdbListsContent(
                                 fontWeight = FontWeight.SemiBold,
                                 color = tokens.colors.accent,
                                 modifier = Modifier
-                                    .adaptiveFocus(showAllInteraction, RoundedCornerShape(6.dp), scale = false)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .adaptiveTextFocus(showAllInteraction, RoundedCornerShape(999.dp))
+                                    .clip(RoundedCornerShape(999.dp))
                                     .clickable(
                                         interactionSource = showAllInteraction,
                                         indication = LocalIndication.current,
                                         onClick = { onOpenList(meta) },
                                     )
-                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
 
@@ -1788,14 +1921,21 @@ private fun TmdbMdbListsContent(
                                         color = tokens.colors.textMuted,
                                         modifier = Modifier.weight(1f),
                                     )
+                                    val retryInteraction = rememberFocusInteraction()
                                     Text(
                                         text = stringResource(R.string.action_retry),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = tokens.colors.accent,
                                         modifier = Modifier
-                                            .clickable { onEnsureRowLoaded(meta.id, true) }
-                                            .padding(4.dp),
+                                            .adaptiveTextFocus(retryInteraction, RoundedCornerShape(999.dp))
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable(
+                                                interactionSource = retryInteraction,
+                                                indication = LocalIndication.current,
+                                                onClick = { onEnsureRowLoaded(meta.id, true) },
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
                                     )
                                 }
                             }
@@ -1810,8 +1950,10 @@ private fun TmdbMdbListsContent(
                             }
 
                             else -> {
+                                val firstMatchingRow = restoreRowIndex >= 0 &&
+                                    state.mdbLists.getOrNull(restoreRowIndex)?.id == meta.id
                                 LazyRow(
-                                    contentPadding = PaddingValues(horizontal = horizontalPadding),
+                                    contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     items(rowCards, key = { "${meta.id}-${it.key}" }) { card ->
@@ -1819,6 +1961,11 @@ private fun TmdbMdbListsContent(
                                             card = card,
                                             subtitle = card.year,
                                             width = posterWidth,
+                                            posterFocusRequester = if (firstMatchingRow && card.key == lastOpenedCardKey) {
+                                                restoreFocusRequester
+                                            } else {
+                                                null
+                                            },
                                             onClick = { onOpenAnime(card) },
                                         )
                                     }
@@ -1828,25 +1975,60 @@ private fun TmdbMdbListsContent(
                     }
                 }
             }
+            }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TmdbExploreResultsGrid(
     state: TmdbExploreUiState,
     posterMinWidth: Dp,
     horizontalPadding: Dp,
+    lastOpenedCardKey: String?,
+    onRestoredCardFocus: () -> Unit,
     onOpenAnime: (AnimeCard) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
 ) {
     val tokens = MaterialTheme.wb
+    val metrics = LocalLayoutMetrics.current
     val gridState = rememberLazyGridState()
 
-    // Reset to top whenever the mode, anime tab, or applied filters change.
-    LaunchedEffect(state.mode, state.animeTab, state.appliedFilters) {
-        gridState.scrollToItem(0)
+    // Reset to top ONLY when the mode, anime tab, or applied filters actually change —
+    // NOT when returning from Detail via Back navigation, which should keep both scroll
+    // position and focus on the exact card the user opened.
+    val queryKey = "${state.mode.name}|${state.animeTab}|${state.appliedFilters}"
+    var lastQueryKey by rememberSaveable { mutableStateOf(queryKey) }
+    LaunchedEffect(queryKey) {
+        if (lastQueryKey != queryKey) {
+            lastQueryKey = queryKey
+            gridState.scrollToItem(0)
+        }
+    }
+
+    // Restore focus onto the exact card opened in Detail when navigating back on TV.
+    val restoreFocusRequester = remember { FocusRequester() }
+    val restoreTargetIndex = remember(state.items, lastOpenedCardKey) {
+        if (lastOpenedCardKey == null) -1 else state.items.indexOfFirst { it.key == lastOpenedCardKey }
+    }
+    LaunchedEffect(metrics.isFocusDriven, lastOpenedCardKey, restoreTargetIndex) {
+        if (!metrics.isFocusDriven || lastOpenedCardKey == null || restoreTargetIndex < 0) {
+            return@LaunchedEffect
+        }
+        val isVisible = gridState.layoutInfo.visibleItemsInfo.any { it.index == restoreTargetIndex }
+        if (!isVisible) {
+            gridState.scrollToItem(restoreTargetIndex)
+        }
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { restoreFocusRequester.requestFocus() }.getOrDefault(false)) {
+                onRestoredCardFocus()
+                break
+            }
+            delay(24L)
+        }
     }
 
     // Infinite scroll trigger when within 6 items of the bottom.
@@ -1903,43 +2085,51 @@ private fun TmdbExploreResultsGrid(
         }
 
         else -> {
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = posterMinWidth),
-                contentPadding = PaddingValues(
-                    start = horizontalPadding,
-                    end = horizontalPadding,
-                    top = 6.dp,
-                    bottom = 28.dp + NavOverlayPadding,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                gridItems(state.items, key = { it.key }) { card ->
-                    WbPosterCard(
-                        card = card,
-                        subtitle = card.year,
-                        onClick = { onOpenAnime(card) },
-                    )
-                }
+            val bringIntoViewSpec = if (metrics.isFocusDriven) {
+                TvStableBringIntoViewSpec
+            } else {
+                LocalBringIntoViewSpec.current
+            }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = posterMinWidth),
+                    contentPadding = PaddingValues(
+                        start = horizontalPadding,
+                        end = horizontalPadding,
+                        top = 6.dp,
+                        bottom = 28.dp + NavOverlayPadding,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    gridItems(state.items, key = { it.key }) { card ->
+                        WbPosterCard(
+                            card = card,
+                            subtitle = card.year,
+                            posterFocusRequester = if (card.key == lastOpenedCardKey) restoreFocusRequester else null,
+                            onClick = { onOpenAnime(card) },
+                        )
+                    }
 
-                if (state.isLoadingMore) {
-                    item(
-                        key = "explore-loading-more",
-                        span = { GridItemSpan(maxLineSpan) },
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp),
-                            contentAlignment = Alignment.Center,
+                    if (state.isLoadingMore) {
+                        item(
+                            key = "explore-loading-more",
+                            span = { GridItemSpan(maxLineSpan) },
                         ) {
-                            CircularProgressIndicator(
-                                color = tokens.colors.accent,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(26.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    color = tokens.colors.accent,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
                         }
                     }
                 }

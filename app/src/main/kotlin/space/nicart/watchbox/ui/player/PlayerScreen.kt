@@ -273,11 +273,14 @@ fun PlayerScreen(
             guardedLeave()
         }
     }
+    val embeddedAssBridge = remember { LibassEmbeddedBridge() }
+    val embeddedAssState by embeddedAssBridge.state.collectAsStateWithLifecycle()
     val exoPlayer = remember {
         PlayerFactory.create(
             context = context,
             headerProvider = { headerHolder.value },
             cacheWrapper = { upstream -> downloadEngine.cacheAwareFactory(upstream) },
+            embeddedAssBridge = embeddedAssBridge,
             onMediaSourceFactory = { mediaSourceFactory[0] = it },
         )
     }
@@ -1027,7 +1030,9 @@ fun PlayerScreen(
             val source = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
                 temp.dataSourceFactory(),
                 extractors,
-            ).createMediaSource(mediaItem)
+            )
+                .setSubtitleParserFactory(LibassSubtitleParserFactory)
+                .createMediaSource(mediaItem)
             exoPlayer.setMediaSource(source)
         } else if (merged != null) {
             exoPlayer.setMediaSource(merged)
@@ -1104,7 +1109,10 @@ fun PlayerScreen(
     // Only when there are cues to draw instead. With an unparsable subtitle - ASS/SSA, or an
     // embedded track with no URL - disabling the track would leave no subtitles at all,
     // which is far worse than ones that are slightly out.
-    val rendersOwnCues = state.subtitleOffsetMs != 0L && state.offsetCues.isNotEmpty()
+    val rendersOwnCues = (state.subtitleOffsetMs != 0L ||
+        state.preferParsedSubtitles ||
+        state.assScriptText != null) &&
+        (state.offsetCues.isNotEmpty() || state.assScriptText != null)
 
     LaunchedEffect(
         state.selectedSubtitleIndex,
@@ -1627,22 +1635,49 @@ fun PlayerScreen(
             label = "bottom-overlay-lift",
         )
 
-        ComposeSubtitleView(
-            player = exoPlayer,
-            style = subtitleStyle,
-            offsetCues = state.offsetCues,
-            offsetMs = state.subtitleOffsetMs,
-            positionMs = positionMs,
-            // Lifted clear of the controls so dialogue is not hidden behind the scrubber
-            // while they are on screen.
-            //
-            // Uses the stack height without the skip button's extra clearance, and drops
-            // the resting inset entirely: the subtitle view already carries a 32dp gap of
-            // its own, and stacking all three pushed cues into the middle of the picture
-            // on a phone.
-            bottomInset = if (controlsUp) subtitleLift else 0.dp,
-            modifier = Modifier.fillMaxSize(),
-        )
+        var libassFallback by remember(state.assScriptText, embeddedAssState.trackId) {
+            mutableStateOf(false)
+        }
+        val useLibass = !libassFallback && (state.assScriptText != null || embeddedAssState.isActive)
+
+        if (useLibass) {
+            LibassSubtitleView(
+                player = exoPlayer,
+                assScriptText = state.assScriptText,
+                embeddedAssBridge = embeddedAssBridge,
+                aspectMode = state.aspectMode,
+                portraitPlayer = portraitPlayer,
+                offsetMs = state.subtitleOffsetMs,
+                positionMs = positionMs,
+                onUnavailable = { libassFallback = true },
+                modifier = if (tabletopVideoHeight != null) {
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(tabletopVideoHeight)
+                } else {
+                    Modifier.fillMaxSize()
+                },
+            )
+        } else {
+            ComposeSubtitleView(
+                player = exoPlayer,
+                style = subtitleStyle,
+                offsetCues = state.offsetCues,
+                preferParsedCues = state.preferParsedSubtitles,
+                offsetMs = state.subtitleOffsetMs,
+                positionMs = positionMs,
+                // Lifted clear of the controls so dialogue is not hidden behind the scrubber
+                // while they are on screen.
+                //
+                // Uses the stack height without the skip button's extra clearance, and drops
+                // the resting inset entirely: the subtitle view already carries a 32dp gap of
+                // its own, and stacking all three pushed cues into the middle of the picture
+                // on a phone.
+                bottomInset = if (controlsUp) subtitleLift else 0.dp,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         // --- states
         val currentStreamUrl = state.selectedStream?.url

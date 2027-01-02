@@ -1,8 +1,13 @@
 package space.nicart.watchbox.core.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -44,6 +50,41 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun rememberFocusInteraction(): MutableInteractionSource = remember { MutableInteractionSource() }
+
+/**
+ * Stable vertical [BringIntoViewSpec] for TV `LazyColumn` / `LazyVerticalGrid` containers.
+ *
+ * Keeps a comfortable 12% viewport cushion around focused items so scaled focus rings and
+ * captions below posters stay visible when moving Up/Down, while returning `0f` whenever the
+ * focused item is already inside that band — preventing vertical up/down jitter when moving
+ * Left/Right across posters in the same row.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+object TvStableBringIntoViewSpec : BringIntoViewSpec {
+    override fun calculateScrollDistance(
+        offset: Float,
+        size: Float,
+        containerSize: Float,
+    ): Float {
+        if (containerSize <= 0f || size <= 0f) return 0f
+        val cushion = (containerSize * 0.12f).coerceIn(24f, 96f)
+        val itemEnd = offset + size
+        val trailingLimit = (containerSize - cushion).coerceAtLeast(cushion)
+        return when {
+            size >= containerSize - cushion * 2f -> {
+                // Tall item (e.g. hero): align top only if off-screen.
+                when {
+                    offset < 0f && itemEnd < containerSize -> itemEnd - containerSize
+                    offset > 0f && itemEnd > containerSize -> offset
+                    else -> 0f
+                }
+            }
+            offset < cushion -> offset - cushion
+            itemEnd > trailingLimit -> itemEnd - trailingLimit
+            else -> 0f
+        }
+    }
+}
 
 /**
  * Scales, elevates, and draws a luminous Apple TV / Netflix 10-foot focus halo around a card
@@ -234,6 +275,41 @@ fun Modifier.tvFocusOutline(
 }
 
 /**
+ * Clean, breathable focus pill highlight for text-only interactive elements (section action links,
+ * underline tabs, "Show all", "Reset") that are not full container buttons.
+ *
+ * Avoids the heavy double-stroke card ring that clips into bare text; instead illuminates a
+ * soft translucent pill backdrop with a subtle 1.5dp rim on TV while costing nothing on touch.
+ */
+@Composable
+fun Modifier.adaptiveTextFocus(
+    interactionSource: MutableInteractionSource,
+    shape: RoundedCornerShape = RoundedCornerShape(999.dp),
+    borderColor: Color = Color.White,
+): Modifier {
+    val metrics = LocalLayoutMetrics.current
+    if (!metrics.isFocusDriven) return this
+
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val reduceMotion = LocalReduceMotion.current
+    val bgColor by animateColorAsState(
+        targetValue = if (isFocused) borderColor.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = WbMotion.orSnap(reduceMotion, WbMotion.fastEffects()),
+        label = "tvTextFocusBg",
+    )
+    val strokeColor by animateColorAsState(
+        targetValue = if (isFocused) borderColor.copy(alpha = 0.85f) else Color.Transparent,
+        animationSpec = WbMotion.orSnap(reduceMotion, WbMotion.fastEffects()),
+        label = "tvTextFocusBorder",
+    )
+
+    return this
+        .clip(shape)
+        .background(bgColor, shape)
+        .border(1.5.dp, strokeColor, shape)
+}
+
+/**
  * Focus affordance that costs nothing on touchscreens and delivers full 10-foot focus feedback on TV.
  */
 @Composable
@@ -255,17 +331,22 @@ fun Modifier.adaptiveFocus(
 
 /**
  * Claims initial focus for a screen, on TV only.
+ *
+ * Pass [enabled] = `false` once initial focus has been claimed (or when restoring focus to a
+ * previously focused item) so recomposed LazyList items never hijack focus back to the top.
  */
 @Composable
-fun Modifier.tvInitialFocus(): Modifier {
+fun Modifier.tvInitialFocus(enabled: Boolean = true): Modifier {
     val metrics = LocalLayoutMetrics.current
     if (!metrics.isFocusDriven) return this
 
     val requester = remember { FocusRequester() }
     var hasFocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(enabled) {
+        if (!enabled) return@LaunchedEffect
         repeat(INITIAL_FOCUS_ATTEMPTS) {
+            if (!enabled || hasFocus) return@LaunchedEffect
             withFrameNanos { }
             runCatching { requester.requestFocus() }
             if (hasFocus) return@LaunchedEffect
@@ -279,5 +360,5 @@ fun Modifier.tvInitialFocus(): Modifier {
         .focusGroup()
 }
 
-private const val INITIAL_FOCUS_ATTEMPTS = 12
-private const val INITIAL_FOCUS_RETRY_MS = 60L
+private const val INITIAL_FOCUS_ATTEMPTS = 8
+private const val INITIAL_FOCUS_RETRY_MS = 50L

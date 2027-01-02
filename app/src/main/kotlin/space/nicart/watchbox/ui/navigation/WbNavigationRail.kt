@@ -30,6 +30,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -62,6 +64,7 @@ fun WbNavigationRail(
     expanded: Boolean = false,
     updateCounts: ExtensionUpdateCounts = ExtensionUpdateCounts(),
     tabs: List<AppTab> = appTabs(showShortReels = false),
+    selectedItemFocusRequester: FocusRequester? = null,
     footer: (@Composable (expanded: Boolean) -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.wb
@@ -117,6 +120,7 @@ fun WbNavigationRail(
                         badgeCount = navigationUpdateCount(
                             tab, updateCounts, separateShortReels = AppTab.SHORT_REELS in tabs,
                         ),
+                        focusRequester = if (tab == selected) selectedItemFocusRequester else null,
                         onClick = { onSelect(tab) },
                     )
                 }
@@ -185,6 +189,7 @@ private fun RailItem(
     selected: Boolean,
     showLabel: Boolean,
     badgeCount: Int,
+    focusRequester: FocusRequester? = null,
     onClick: () -> Unit,
 ) {
     val tokens = MaterialTheme.wb
@@ -234,6 +239,9 @@ private fun RailItem(
     Box(
         modifier = Modifier
             .fillMaxWidthOrIcon(showLabel)
+            .then(
+                if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
+            )
             .tvFocusOutline(interaction, itemShape, borderWidth = 2.dp)
             .clip(itemShape)
             .background(background)

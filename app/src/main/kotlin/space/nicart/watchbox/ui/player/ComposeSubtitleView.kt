@@ -60,12 +60,13 @@ fun ComposeSubtitleView(
     style: SubtitleStyle,
     modifier: Modifier = Modifier,
     /**
-     * Cues parsed from the selected subtitle, used only when an offset is applied.
-     *
-     * Empty means "render whatever the player reports", which is the normal path and the
-     * only one available for embedded tracks or formats this app cannot parse.
+     * Cues parsed from the selected subtitle, used when an offset is applied or when
+     * [preferParsedCues] is true (e.g. external ASS/SSA tracks or extensionless URLs
+     * whose MIME type Media3 could not infer).
      */
     offsetCues: List<SubtitleCue> = emptyList(),
+    /** Render [offsetCues] directly even when [offsetMs] is zero. */
+    preferParsedCues: Boolean = false,
     /** Timing correction in milliseconds; positive delays the subtitles. */
     offsetMs: Long = 0L,
     /** Current playback position, only read when [offsetCues] is in use. */
@@ -95,8 +96,9 @@ fun ComposeSubtitleView(
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onCues(cueGroup: CueGroup) {
-                val texts = cueGroup.cues.mapNotNull { it.text?.toString() }
-                    .filter { it.isNotBlank() }
+                val texts = cueGroup.cues
+                    .mapNotNull { cue -> cue.text?.toString()?.let(SubtitleParser::sanitizeCueText) }
+                    .distinct()
                 playerCues = texts
 
                 // An empty group is recorded, not discarded.
@@ -121,14 +123,10 @@ fun ComposeSubtitleView(
         onDispose { player.removeListener(listener) }
     }
 
-    // The player's own cues are preferred whenever no correction is in play: they carry
-    // the real decoder's timing and cover every format, including the ones this app does
-    // not parse.
-    //
-    // A shift is only possible from a parsed list. `onCues` fires when a cue becomes
-    // current, which can delay a line but can never surface one early, so a negative
-    // offset is unrepresentable that way.
-    val usesOffset = offsetMs != 0L && offsetCues.isNotEmpty()
+    // Use our own parsed cue list whenever a timing shift is active OR when the external
+    // track is ASS/SSA (or MIME-mismatched), where our sanitizer/parser handles vector
+    // drawings and non-standard headers more reliably than Media3's SsaParser.
+    val usesOffset = (offsetMs != 0L || preferParsedCues) && offsetCues.isNotEmpty()
 
     // Says why an offset is being ignored, which is otherwise invisible: the correction is
     // set, the panel shows it, and the subtitles do not move. Both causes look the same

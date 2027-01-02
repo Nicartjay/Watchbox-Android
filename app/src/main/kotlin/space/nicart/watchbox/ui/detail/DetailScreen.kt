@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -52,9 +54,11 @@ import androidx.compose.material3.MaterialTheme
 import space.nicart.watchbox.ui.components.WbGlassIconButton
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -67,6 +71,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.nicart.watchbox.core.ui.LocalLayoutMetrics
 import space.nicart.watchbox.core.ui.LocalReduceMotion
+import space.nicart.watchbox.core.ui.TvStableBringIntoViewSpec
 import space.nicart.watchbox.core.ui.wb
 import space.nicart.watchbox.extension.model.Extension
 import space.nicart.watchbox.core.ui.tvInitialFocus
@@ -245,6 +250,7 @@ fun DetailScreen(
     // there and the remote stops dead. Naming the target explicitly is the same fix the
     // filter panel uses for its own list.
     val actionsFocusRequester = remember { FocusRequester() }
+    val detailTabsFocusRequester = remember { FocusRequester() }
 
     // The two overlay controls, so each can name the other as its neighbour.
     val backFocusRequester = remember { FocusRequester() }
@@ -499,6 +505,51 @@ fun DetailScreen(
 
             else -> {
                 val sectionBg = MaterialTheme.wb.colors.background
+
+                // Hoisted ahead of the LazyColumn so the hero Play/Actions row knows whether
+                // tabs exist and what item index they sit at when pressing Down on a remote.
+                val hasVideos = detail.extras.videos.isNotEmpty()
+                val hasLogoStudios = detail.studios.any { !it.logoUrl.isNullOrBlank() }
+                val hasProviders = detail.extras.providers.isNotEmpty()
+                val hasWideCredits = usesWideHero && (
+                    resolveDetailDirectors(detail).isNotEmpty() ||
+                        resolveDetailCast(detail).isNotEmpty()
+                    )
+                val hasReviews = !isFocusDriven && detail.extras.reviews.isNotEmpty()
+
+                val showEpisodes = !detail.isMovie && detail.episodes.isNotEmpty()
+                val showSimilar = state.suggestions.isNotEmpty() || hasVideos
+                val showSoundtrack = state.soundtrack.isNotEmpty()
+                val showDetails = hasLogoStudios || hasProviders || hasWideCredits || hasReviews
+
+                val availableTabs = availableDetailTabs(
+                    hasEpisodes = showEpisodes,
+                    hasSimilar = showSimilar,
+                    hasSoundtrack = showSoundtrack,
+                    hasDetails = showDetails,
+                )
+                val effectiveTab = resolveEffectiveDetailTab(detailTab, availableTabs)
+
+                val showShortReelsDownloadBar =
+                    state.isShortReels && (detail.episodes.size > 1 || automaticDownload.total > 0)
+                val detailTabsItemIndex = if (availableTabs.isNotEmpty() && effectiveTab != null) {
+                    1 +
+                        (if (!usesWideHero && detail.description.isNotBlank()) 1 else 0) +
+                        (if (!usesWideHero) 2 else 0) +
+                        (if (batchDownload.isVisible) 1 else 0) +
+                        (if (showShortReelsDownloadBar) 1 else 0)
+                } else {
+                    -1
+                }
+
+                @OptIn(ExperimentalFoundationApi::class)
+                val bringIntoViewSpec = if (isFocusDriven) {
+                    TvStableBringIntoViewSpec
+                } else {
+                    LocalBringIntoViewSpec.current
+                }
+                @OptIn(ExperimentalFoundationApi::class)
+                CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -648,7 +699,34 @@ fun DetailScreen(
                                                 } else {
                                                     Modifier
                                                 },
-                                            ),
+                                            )
+                                            // Pressing Down from the Play/actions row lands directly
+                                            // on the active detail tab (Episodes by default) instead of
+                                            // letting spatial search skip past the thin tab strip into
+                                            // the Season dropdown or episode cards below.
+                                            .onPreviewKeyEvent { event ->
+                                                if (!isFocusDriven || detailTabsItemIndex < 0 || batchDownload.isVisible) {
+                                                    return@onPreviewKeyEvent false
+                                                }
+                                                if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionDown) {
+                                                    return@onPreviewKeyEvent false
+                                                }
+                                                val tabsHeaderClearancePx = with(density) { 80.dp.roundToPx() }
+                                                scope.launch {
+                                                    val focusedNow = runCatching {
+                                                        detailTabsFocusRequester.requestFocus()
+                                                    }.getOrDefault(false)
+                                                    if (!focusedNow) {
+                                                        listState.animateScrollToItem(
+                                                            index = detailTabsItemIndex,
+                                                            scrollOffset = -tabsHeaderClearancePx,
+                                                        )
+                                                        withFrameNanos { }
+                                                        runCatching { detailTabsFocusRequester.requestFocus() }
+                                                    }
+                                                }
+                                                true
+                                            },
                                     )
                                 },
                             )
@@ -780,7 +858,7 @@ fun DetailScreen(
                         }
                     }
 
-                    if (state.isShortReels && (detail.episodes.size > 1 || automaticDownload.total > 0)) {
+                    if (showShortReelsDownloadBar) {
                         item(key = "short-reels-download-all") {
                             ShortReelsDownloadBar(
                                 episodeCount = detail.episodes.size,
@@ -795,29 +873,6 @@ fun DetailScreen(
                         }
                     }
 
-                    // Only display tabs that have actual content so no empty tab is ever shown.
-                    val hasVideos = detail.extras.videos.isNotEmpty()
-                    val hasLogoStudios = detail.studios.any { !it.logoUrl.isNullOrBlank() }
-                    val hasProviders = detail.extras.providers.isNotEmpty()
-                    val hasWideCredits = usesWideHero && (
-                        resolveDetailDirectors(detail).isNotEmpty() ||
-                            resolveDetailCast(detail).isNotEmpty()
-                        )
-                    val hasReviews = !isFocusDriven && detail.extras.reviews.isNotEmpty()
-
-                    val showEpisodes = !detail.isMovie && detail.episodes.isNotEmpty()
-                    val showSimilar = state.suggestions.isNotEmpty() || hasVideos
-                    val showSoundtrack = state.soundtrack.isNotEmpty()
-                    val showDetails = hasLogoStudios || hasProviders || hasWideCredits || hasReviews
-
-                    val availableTabs = availableDetailTabs(
-                        hasEpisodes = showEpisodes,
-                        hasSimilar = showSimilar,
-                        hasSoundtrack = showSoundtrack,
-                        hasDetails = showDetails,
-                    )
-                    val effectiveTab = resolveEffectiveDetailTab(detailTab, availableTabs)
-
                     if (availableTabs.isNotEmpty() && effectiveTab != null) {
                         item(key = "detail-tabs") {
                             DetailTabRow(
@@ -825,10 +880,31 @@ fun DetailScreen(
                                 tabs = availableTabs,
                                 onSelect = { detailTab = it },
                                 horizontalPadding = contentPadding,
+                                selectedTabFocusRequester = detailTabsFocusRequester,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(sectionBg)
-                                    .padding(bottom = 14.dp),
+                                    .padding(bottom = 14.dp)
+                                    // Pressing Up from any detail tab smoothly returns focus
+                                    // to the Play button row in the hero and scrolls back to top.
+                                    .onPreviewKeyEvent { event ->
+                                        if (!isFocusDriven || !usesWideHero || batchDownload.isVisible) {
+                                            return@onPreviewKeyEvent false
+                                        }
+                                        if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionUp) {
+                                            return@onPreviewKeyEvent false
+                                        }
+                                        scope.launch {
+                                            if (listState.firstVisibleItemIndex > 0 ||
+                                                listState.firstVisibleItemScrollOffset > 0
+                                            ) {
+                                                listState.animateScrollToItem(0)
+                                                withFrameNanos { }
+                                            }
+                                            runCatching { actionsFocusRequester.requestFocus() }
+                                        }
+                                        true
+                                    },
                             )
                         }
                     }
@@ -997,6 +1073,7 @@ fun DetailScreen(
 
                         null -> Unit
                     }
+                }
                 }
 
                 // Both overlay controls are conditional, and both are named as the target

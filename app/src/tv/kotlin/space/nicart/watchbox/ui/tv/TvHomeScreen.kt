@@ -188,13 +188,13 @@ fun TvHomeScreen(
 
     var heroInteraction by remember { mutableIntStateOf(0) }
 
+    // One-shot scroll back to top ONLY when focus re-enters the hero so pressing Down out
+    // of the hero is never fought or snapped back to item 0.
     LaunchedEffect(heroFocused) {
         if (!heroFocused) return@LaunchedEffect
-
-        snapshotFlow { gridState.firstVisibleItemScrollOffset to gridState.firstVisibleItemIndex }
-            .collect { (offset, index) ->
-                if (index != 0 || offset != 0) gridState.scrollToItem(0)
-            }
+        if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
+            gridState.animateScrollToItem(0)
+        }
     }
 
     val heroDwell = remember { Animatable(0f) }

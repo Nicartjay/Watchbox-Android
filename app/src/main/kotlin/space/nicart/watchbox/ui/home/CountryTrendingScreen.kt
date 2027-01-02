@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.nicart.watchbox.R
 import space.nicart.watchbox.core.ui.LocalLayoutMetrics
 import space.nicart.watchbox.core.ui.adaptiveFocus
+import space.nicart.watchbox.core.ui.adaptiveTextFocus
 import space.nicart.watchbox.core.ui.cinemaPressScale
 import space.nicart.watchbox.core.ui.rememberFocusInteraction
 import space.nicart.watchbox.core.ui.tvInitialFocus
@@ -427,14 +428,14 @@ private fun TrendingWindowUnderlineTabs(
 
                 Column(
                     modifier = Modifier
-                        .adaptiveFocus(interaction, RoundedCornerShape(6.dp), scale = false)
-                        .clip(RoundedCornerShape(6.dp))
+                        .adaptiveTextFocus(interaction, RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(999.dp))
                         .clickable(
                             interactionSource = interaction,
                             indication = LocalIndication.current,
                             onClick = { onSelect(window) },
                         )
-                        .padding(top = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(

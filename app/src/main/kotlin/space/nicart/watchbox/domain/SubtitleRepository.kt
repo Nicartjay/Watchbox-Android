@@ -12,7 +12,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import space.nicart.watchbox.ui.player.ParsedSubtitles
 import space.nicart.watchbox.ui.player.SubtitleCue
+import space.nicart.watchbox.ui.player.SubtitleFormat
 import space.nicart.watchbox.ui.player.SubtitleParser
 import java.io.File
 
@@ -242,7 +244,21 @@ class SubtitleRepository(
      * A `file://` URL is read directly; a downloaded subtitle is already on disk and going
      * back to the network for it would be pointless and could fail.
      */
-    suspend fun cues(url: String): List<SubtitleCue> = withContext(Dispatchers.IO) {
+    suspend fun cues(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+    ): List<SubtitleCue> = loadParsed(url, headers).cues
+
+    /**
+     * Fetches and parses [url] along with its detected [SubtitleFormat].
+     *
+     * Passes stream [headers] when fetching remote URLs so Referer-protected ASS/SRT/VTT
+     * tracks load reliably, and reads `file:` URIs directly from disk.
+     */
+    suspend fun loadParsed(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+    ): ParsedSubtitles = withContext(Dispatchers.IO) {
         runCatching {
             // `File.toURI()` writes `file:/data/...` - one slash - so a `file://` test missed
             // every downloaded subtitle and sent it to the HTTP client, which rejects the
@@ -252,9 +268,9 @@ class SubtitleRepository(
             val text = if (url.startsWith("file:", ignoreCase = true)) {
                 File(java.net.URI(url)).readText()
             } else {
-                api.fetchText(url)
+                api.fetchText(url, headers)
             }
-            val cues = SubtitleParser.parse(text)
+            val parsed = SubtitleParser.parseWithFormat(text)
 
             // Logged with both sizes, because "nothing came back" and "it came back and
             // parsed to nothing" are different faults and look identical from the UI: the
@@ -262,12 +278,12 @@ class SubtitleRepository(
             // reason a timing correction can appear to be ignored.
             android.util.Log.i(
                 TAG,
-                "cues($url): ${text.length} chars -> ${cues.size} cues",
+                "cues($url): ${text.length} chars -> ${parsed.cues.size} cues (${parsed.format})",
             )
-            cues
+            parsed
         }.onFailure {
             android.util.Log.w(TAG, "cue parse failed for $url: ${it::class.java.simpleName}: ${it.message}")
-        }.getOrDefault(emptyList())
+        }.getOrDefault(ParsedSubtitles(SubtitleFormat.UNKNOWN, emptyList()))
     }
 
     /**
